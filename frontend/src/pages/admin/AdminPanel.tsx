@@ -1,11 +1,11 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  LayoutDashboard,
   BookOpen,
   MapPin,
   Store as StoreIcon,
   Users,
   Wallet,
-  Plus,
   Upload,
   Trash2,
   Search,
@@ -24,6 +24,7 @@ import {
   UserRole,
 } from '../../types';
 import { LeafletMapPicker } from '../../components/LeafletMapPicker';
+import { DashboardLayout, SidebarNavItem } from '../../components/DashboardLayout';
 
 interface PlatformAnalytics {
   totalOrders: number;
@@ -41,9 +42,17 @@ interface PlatformAnalytics {
 
 export function AdminPanel() {
   const { platformConfig, integrations, refreshCities, refreshConfig, showToast } = useApp();
-  const [tab, setTab] = useState<
-    'master' | 'categories' | 'cities' | 'stores' | 'users' | 'ledger' | 'settings'
-  >('master');
+  const [section, setSection] = useState<
+    'overview' | 'cities' | 'categories' | 'master' | 'stores' | 'users' | 'ledger' | 'settings'
+  >('overview');
+
+  // Sub-tabs
+  const [masterTab, setMasterTab] = useState<'browse' | 'add' | 'csv'>('browse');
+  const [storeTab, setStoreTab] = useState<'all' | 'pending' | 'payouts'>('all');
+  const [userFilterTab, setUserFilterTab] = useState<
+    'all' | 'city_manager' | 'store_owner' | 'delivery_partner' | 'customer'
+  >('all');
+
   const [analytics, setAnalytics] = useState<PlatformAnalytics | null>(null);
   const [masterItems, setMasterItems] = useState<MasterProduct[]>([]);
   const [masterSearch, setMasterSearch] = useState('');
@@ -54,7 +63,6 @@ export function AdminPanel() {
   const [ledger, setLedger] = useState<LedgerEntry[]>([]);
 
   const [newCategory, setNewCategory] = useState({ name: '', icon: '🛍️', description: '' });
-
   const [newMaster, setNewMaster] = useState({
     name: '',
     brand: '',
@@ -80,10 +88,11 @@ export function AdminPanel() {
     cashLimitRupees: '2000',
   });
 
+  // Super Admin can ONLY manually create Admin (city_manager) & Store Owner
   const [newUser, setNewUser] = useState({
     phone: '',
     name: '',
-    role: 'city_manager' as UserRole,
+    role: 'city_manager' as 'city_manager' | 'store_owner',
     cityId: '',
   });
 
@@ -156,10 +165,7 @@ export function AdminPanel() {
   const handleCreateCategory = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      await apiFetch('/categories', {
-        method: 'POST',
-        body: JSON.stringify(newCategory),
-      });
+      await apiFetch('/categories', { method: 'POST', body: JSON.stringify(newCategory) });
       setNewCategory({ name: '', icon: '🛍️', description: '' });
       await loadAll();
       showToast('Category added to MongoDB');
@@ -200,6 +206,7 @@ export function AdminPanel() {
         description: '',
         imageUrl: '',
       });
+      setMasterTab('browse');
       await loadAll();
       showToast('Added item to Master Catalog');
     } catch (err) {
@@ -212,14 +219,12 @@ export function AdminPanel() {
     try {
       const res = await apiFetch<{ createdCount: number; updatedCount: number }>(
         '/master-catalog/bulk-csv',
-        {
-          method: 'POST',
-          body: JSON.stringify({ csvText: bulkCsv }),
-        }
+        { method: 'POST', body: JSON.stringify({ csvText: bulkCsv }) }
       );
       setBulkCsv('');
+      setMasterTab('browse');
       await loadAll();
-      showToast(`Master Catalog CSV: ${res.createdCount} created, ${res.updatedCount} updated`);
+      showToast(`CSV Imported: ${res.createdCount} created, ${res.updatedCount} updated`);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'CSV import failed');
     }
@@ -274,21 +279,23 @@ export function AdminPanel() {
     showToast(`Settled ${formatINR(store.payableBalancePaise)} payout to ${store.name}`);
   };
 
-  const handleCreateUser = async (e: React.FormEvent) => {
+  const handleCreateStaff = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
       await apiFetch('/admin/users', {
         method: 'POST',
         body: JSON.stringify({
-          ...newUser,
+          phone: newUser.phone,
+          name: newUser.name,
+          role: newUser.role,
           cityId: newUser.cityId || undefined,
         }),
       });
       setNewUser({ ...newUser, phone: '', name: '' });
       await loadAll();
-      showToast('User saved to MongoDB');
+      showToast(`${newUser.role === 'city_manager' ? 'Admin' : 'Store Owner'} created in MongoDB!`);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to create user');
+      showToast(err instanceof Error ? err.message : 'Failed to create account');
     }
   };
 
@@ -304,10 +311,7 @@ export function AdminPanel() {
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      await apiFetch('/config', {
-        method: 'PATCH',
-        body: JSON.stringify(settingsForm),
-      });
+      await apiFetch('/config', { method: 'PATCH', body: JSON.stringify(settingsForm) });
       await refreshConfig();
       showToast('Platform settings saved to MongoDB!');
     } catch (err) {
@@ -315,78 +319,195 @@ export function AdminPanel() {
     }
   };
 
-  return (
-    <div className="mx-auto max-w-7xl px-4 py-6 space-y-6">
-      <div>
-        <h1 className="text-2xl font-extrabold text-navy">Super Admin Command Center</h1>
-        <p className="text-sm text-slate-500">
-          Dynamic MongoDB management for Cities, Categories, Master Catalog, Staff &amp; Settlements
-        </p>
-      </div>
+  const navItems: SidebarNavItem[] = [
+    { id: 'overview', label: 'Overview', icon: LayoutDashboard },
+    { id: 'cities', label: 'Cities & Pricing', icon: MapPin, badge: cities.length },
+    { id: 'categories', label: 'Categories', icon: Tags, badge: categories.length },
+    { id: 'master', label: 'Master Catalog', icon: BookOpen, badge: masterItems.length },
+    { id: 'stores', label: 'Stores & Payouts', icon: StoreIcon, badge: stores.length },
+    { id: 'users', label: 'Admins & Store Owners', icon: Users, badge: users.length },
+    { id: 'ledger', label: 'Central Ledger', icon: Wallet, badge: ledger.length },
+    { id: 'settings', label: 'Platform Settings', icon: Settings },
+  ];
 
-      {analytics && (
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-          <div className="rounded-2xl bg-white p-4 border border-slate-200">
-            <div className="text-xs font-bold text-slate-500">Platform GMV</div>
-            <div className="text-xl font-black text-navy mt-1">{formatINR(analytics.gmvPaise)}</div>
-          </div>
-          <div className="rounded-2xl bg-white p-4 border border-slate-200">
-            <div className="text-xs font-bold text-slate-500">Platform Revenue</div>
-            <div className="text-xl font-black text-forest mt-1">
-              {formatINR(analytics.platformRevenuePaise)}
+  const filteredStores = stores.filter((s) => {
+    if (storeTab === 'pending') return !s.isApproved;
+    if (storeTab === 'payouts') return s.payableBalancePaise > 0;
+    return true;
+  });
+
+  const filteredUsers = users.filter((u) =>
+    userFilterTab === 'all' ? true : u.role === userFilterTab
+  );
+
+  return (
+    <DashboardLayout
+      roleBadge="Super Admin"
+      title="Super Admin Command Center"
+      subtitle="Platform governance, cities, Master Catalog, Admins, Store Owners & Ledger"
+      navItems={navItems}
+      activeId={section}
+      onSelect={(id) => setSection(id as typeof section)}
+    >
+      {section === 'overview' && analytics && (
+        <div className="space-y-6">
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="rounded-2xl bg-white p-5 border border-slate-200">
+              <div className="text-xs font-bold text-slate-500">Platform GMV</div>
+              <div className="text-2xl font-black text-navy mt-1">{formatINR(analytics.gmvPaise)}</div>
+            </div>
+            <div className="rounded-2xl bg-white p-5 border border-slate-200">
+              <div className="text-xs font-bold text-slate-500">Platform Revenue</div>
+              <div className="text-2xl font-black text-[#0C831F] mt-1">
+                {formatINR(analytics.platformRevenuePaise)}
+              </div>
+            </div>
+            <div className="rounded-2xl bg-white p-5 border border-slate-200">
+              <div className="text-xs font-bold text-slate-500">Master Catalog SKUs</div>
+              <div className="text-2xl font-black text-saffron mt-1">
+                {analytics.masterProductsCount}
+              </div>
+            </div>
+            <div className="rounded-2xl bg-white p-5 border border-slate-200">
+              <div className="text-xs font-bold text-slate-500">Cities / Stores / Riders</div>
+              <div className="text-2xl font-black text-navy mt-1">
+                {analytics.citiesCount} / {analytics.storesCount} / {analytics.ridersCount}
+              </div>
             </div>
           </div>
-          <div className="rounded-2xl bg-white p-4 border border-slate-200">
-            <div className="text-xs font-bold text-slate-500">Master Catalog SKUs</div>
-            <div className="text-xl font-black text-saffron mt-1">
-              {analytics.masterProductsCount}
+
+          <div className="grid gap-4 md:grid-cols-2">
+            <div className="rounded-2xl bg-white p-5 border border-slate-200 space-y-2">
+              <h3 className="font-extrabold text-navy text-sm">Order Mix</h3>
+              <p className="text-xs text-slate-500">
+                Total: <strong>{analytics.totalOrders}</strong> • Active:{' '}
+                <strong>{analytics.activeOrders}</strong> • Delivered:{' '}
+                <strong>{analytics.deliveredOrders}</strong> (COD {analytics.codOrders} / Online{' '}
+                {analytics.onlineOrders})
+              </p>
             </div>
-          </div>
-          <div className="rounded-2xl bg-white p-4 border border-slate-200">
-            <div className="text-xs font-bold text-slate-500">Cities / Stores</div>
-            <div className="text-xl font-black text-navy mt-1">
-              {analytics.citiesCount} / {analytics.storesCount}
-            </div>
-          </div>
-          <div className="rounded-2xl bg-white p-4 border border-slate-200">
-            <div className="text-xs font-bold text-slate-500">Delivered (COD / Online)</div>
-            <div className="text-xl font-black text-navy mt-1">
-              {analytics.deliveredOrders} ({analytics.codOrders}/{analytics.onlineOrders})
+            <div className="rounded-2xl bg-white p-5 border border-slate-200 space-y-2">
+              <h3 className="font-extrabold text-navy text-sm">Quick Actions</h3>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  onClick={() => setSection('cities')}
+                  className="rounded-xl bg-navy px-3 py-1.5 text-xs font-bold text-white"
+                >
+                  + Launch City
+                </button>
+                <button
+                  onClick={() => setSection('users')}
+                  className="rounded-xl bg-saffron px-3 py-1.5 text-xs font-bold text-white"
+                >
+                  + Create Admin / Store Owner
+                </button>
+                <button
+                  onClick={() => setSection('master')}
+                  className="rounded-xl bg-[#0C831F] px-3 py-1.5 text-xs font-bold text-white"
+                >
+                  + Master Catalog SKU
+                </button>
+              </div>
             </div>
           </div>
         </div>
       )}
 
-      <div className="flex flex-wrap gap-2">
-        {[
-          { id: 'cities', label: `Cities (${cities.length})`, icon: MapPin },
-          { id: 'categories', label: `Categories (${categories.length})`, icon: Tags },
-          { id: 'master', label: `Master Catalog (${masterItems.length})`, icon: BookOpen },
-          { id: 'stores', label: `Stores & Payouts (${stores.length})`, icon: StoreIcon },
-          { id: 'users', label: `Users & Roles (${users.length})`, icon: Users },
-          { id: 'ledger', label: `Central Ledger (${ledger.length})`, icon: Wallet },
-          { id: 'settings', label: 'Platform Settings', icon: Settings },
-        ].map((t) => {
-          const Icon = t.icon;
-          return (
-            <button
-              key={t.id}
-              onClick={() => setTab(t.id as typeof tab)}
-              className={`flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-bold border ${
-                tab === t.id
-                  ? 'bg-navy text-white border-navy'
-                  : 'bg-white text-slate-600 border-slate-200'
-              }`}
-            >
-              <Icon className="w-4 h-4" /> {t.label}
-            </button>
-          );
-        })}
-      </div>
+      {section === 'cities' && (
+        <div className="grid gap-6 lg:grid-cols-12">
+          <form
+            onSubmit={handleCreateCity}
+            className="lg:col-span-5 rounded-2xl bg-white p-5 border border-slate-200 space-y-3 h-fit"
+          >
+            <h3 className="font-extrabold text-navy text-sm">Launch New City</h3>
+            <div className="grid grid-cols-2 gap-2">
+              <input
+                required
+                placeholder="City Name"
+                value={newCity.name}
+                onChange={(e) => setNewCity({ ...newCity, name: e.target.value })}
+                className="rounded-xl border border-slate-200 px-3 py-2 text-xs"
+              />
+              <input
+                required
+                placeholder="State"
+                value={newCity.state}
+                onChange={(e) => setNewCity({ ...newCity, state: e.target.value })}
+                className="rounded-xl border border-slate-200 px-3 py-2 text-xs"
+              />
+            </div>
 
-      {/* CATEGORIES TAB */}
-      {tab === 'categories' && (
-        <div className="grid gap-5 lg:grid-cols-12">
+            <LeafletMapPicker
+              lat={newCity.lat}
+              lng={newCity.lng}
+              onChange={(lat, lng) => setNewCity({ ...newCity, lat, lng })}
+              height="160px"
+            />
+
+            <div className="grid grid-cols-2 gap-2">
+              <input
+                placeholder="Delivery Fee ₹"
+                value={newCity.deliveryRupees}
+                onChange={(e) => setNewCity({ ...newCity, deliveryRupees: e.target.value })}
+                className="rounded-xl border border-slate-200 px-3 py-2 text-xs"
+              />
+              <input
+                placeholder="Free Above ₹"
+                value={newCity.freeAboveRupees}
+                onChange={(e) => setNewCity({ ...newCity, freeAboveRupees: e.target.value })}
+                className="rounded-xl border border-slate-200 px-3 py-2 text-xs"
+              />
+              <input
+                placeholder="Rider Pay ₹"
+                value={newCity.riderPayoutRupees}
+                onChange={(e) => setNewCity({ ...newCity, riderPayoutRupees: e.target.value })}
+                className="rounded-xl border border-slate-200 px-3 py-2 text-xs"
+              />
+              <input
+                placeholder="COD Limit ₹"
+                value={newCity.cashLimitRupees}
+                onChange={(e) => setNewCity({ ...newCity, cashLimitRupees: e.target.value })}
+                className="rounded-xl border border-slate-200 px-3 py-2 text-xs"
+              />
+            </div>
+            <button type="submit" className="w-full rounded-xl bg-saffron py-2.5 text-xs font-bold text-white">
+              Add City to MongoDB
+            </button>
+          </form>
+
+          <div className="lg:col-span-7 grid gap-3 sm:grid-cols-2 h-fit">
+            {cities.map((c) => (
+              <div key={c._id} className="rounded-2xl bg-white p-4 border border-slate-200 space-y-2">
+                <div className="flex items-center justify-between">
+                  <h4 className="font-extrabold text-navy">
+                    {c.name}, {c.state}
+                  </h4>
+                  <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700">
+                    Active
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5 text-xs text-slate-600">
+                  <div>
+                    Delivery: <span className="font-bold">{formatINR(c.defaultDeliveryFeePaise)}</span>
+                  </div>
+                  <div>
+                    Free Above: <span className="font-bold">{formatINR(c.freeDeliveryAbovePaise)}</span>
+                  </div>
+                  <div>
+                    Rider Pay: <span className="font-bold">{formatINR(c.defaultRiderPayoutPaise)}</span>
+                  </div>
+                  <div>
+                    COD Limit: <span className="font-bold">{formatINR(c.riderCashLimitPaise)}</span>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {section === 'categories' && (
+        <div className="grid gap-6 lg:grid-cols-12">
           <form
             onSubmit={handleCreateCategory}
             className="lg:col-span-4 rounded-2xl bg-white p-5 border border-slate-200 space-y-3 h-fit"
@@ -400,23 +521,23 @@ export function AdminPanel() {
               className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
             />
             <input
-              placeholder="Icon Emoji (e.g. 🛒)"
+              placeholder="Emoji Icon (e.g. 🛒)"
               value={newCategory.icon}
               onChange={(e) => setNewCategory({ ...newCategory, icon: e.target.value })}
               className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
             />
             <input
-              placeholder="Short Description"
+              placeholder="Description"
               value={newCategory.description}
               onChange={(e) => setNewCategory({ ...newCategory, description: e.target.value })}
               className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
             />
-            <button type="submit" className="w-full rounded-xl bg-saffron py-2 text-xs font-bold text-white">
+            <button type="submit" className="w-full rounded-xl bg-saffron py-2.5 text-xs font-bold text-white">
               Save Category
             </button>
           </form>
 
-          <div className="lg:col-span-8 grid gap-3 sm:grid-cols-2">
+          <div className="lg:col-span-8 grid gap-3 sm:grid-cols-2 h-fit">
             {categories.map((c) => (
               <div key={c._id} className="rounded-2xl bg-white p-4 border border-slate-200 flex items-center gap-3">
                 <div className="text-2xl">{c.icon}</div>
@@ -430,18 +551,35 @@ export function AdminPanel() {
         </div>
       )}
 
-      {/* MASTER CATALOG TAB */}
-      {tab === 'master' && (
-        <div className="space-y-5">
-          <div className="grid gap-5 lg:grid-cols-2">
+      {section === 'master' && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-3">
+            {[
+              { id: 'browse', label: `Browse Master SKUs (${masterItems.length})` },
+              { id: 'add', label: '+ Add Single SKU' },
+              { id: 'csv', label: 'Bulk CSV Import' },
+            ].map((t) => (
+              <button
+                key={t.id}
+                onClick={() => setMasterTab(t.id as typeof masterTab)}
+                className={`rounded-xl px-4 py-2 text-xs font-bold transition ${
+                  masterTab === t.id
+                    ? 'bg-navy text-white'
+                    : 'bg-white text-slate-600 border border-slate-200'
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+
+          {masterTab === 'add' && (
             <form
               onSubmit={handleCreateMaster}
-              className="rounded-2xl bg-white p-5 border border-slate-200 space-y-3"
+              className="max-w-2xl rounded-2xl bg-white p-6 border border-slate-200 space-y-3"
             >
-              <h3 className="font-extrabold text-navy flex items-center gap-2 text-sm">
-                <Plus className="w-4 h-4 text-saffron" /> Add Global Master Catalog SKU
-              </h3>
-              <div className="grid gap-2.5 sm:grid-cols-2">
+              <h3 className="font-extrabold text-navy text-sm">Add Global Master Catalog SKU</h3>
+              <div className="grid gap-3 sm:grid-cols-2">
                 <input
                   required
                   placeholder="Product Name"
@@ -509,38 +647,34 @@ export function AdminPanel() {
                   </label>
                 )}
               </div>
-              <button
-                type="submit"
-                className="rounded-xl bg-saffron px-4 py-2 text-xs font-bold text-white"
-              >
+              <button type="submit" className="rounded-xl bg-saffron px-5 py-2 text-xs font-bold text-white">
                 Save to Master Catalog
               </button>
             </form>
+          )}
 
-            <div className="rounded-2xl bg-white p-5 border border-slate-200 space-y-3">
-              <h3 className="font-extrabold text-navy flex items-center gap-2 text-sm">
-                <Upload className="w-4 h-4 text-forest" /> Bulk Master Catalog CSV Import
-              </h3>
+          {masterTab === 'csv' && (
+            <div className="max-w-2xl rounded-2xl bg-white p-6 border border-slate-200 space-y-3">
+              <h3 className="font-extrabold text-navy text-sm">Bulk Master Catalog CSV Import</h3>
               <textarea
-                rows={4}
+                rows={6}
                 value={bulkCsv}
                 onChange={(e) => setBulkCsv(e.target.value)}
                 placeholder="barcode,name,brand,category,variant,mrp_rupees"
-                className="w-full rounded-xl border border-slate-200 p-2.5 text-xs font-mono"
+                className="w-full rounded-xl border border-slate-200 p-3 text-xs font-mono"
               />
               <button
                 onClick={handleBulkMasterCsv}
-                className="rounded-xl bg-navy px-4 py-2 text-xs font-bold text-white"
+                className="rounded-xl bg-navy px-5 py-2 text-xs font-bold text-white"
               >
-                Run Bulk CSV Import
+                Import CSV
               </button>
             </div>
-          </div>
+          )}
 
-          <div className="rounded-2xl bg-white p-5 border border-slate-200 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="font-extrabold text-navy">Global Master Catalog Library</h3>
-              <div className="relative w-full sm:w-72">
+          {masterTab === 'browse' && (
+            <div className="rounded-2xl bg-white p-5 border border-slate-200 space-y-4">
+              <div className="relative max-w-sm">
                 <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
                 <input
                   type="text"
@@ -550,248 +684,232 @@ export function AdminPanel() {
                   className="w-full rounded-xl border border-slate-200 pl-9 pr-3 py-2 text-xs"
                 />
               </div>
-            </div>
 
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {masterItems.map((m) => {
-                const cat = typeof m.categoryId === 'object' ? m.categoryId : null;
-                return (
-                  <div
-                    key={m._id}
-                    className="rounded-xl border border-slate-200 p-3.5 flex items-start justify-between gap-2"
-                  >
-                    <div className="flex gap-3 min-w-0">
-                      {m.imageUrl && (
-                        <img
-                          src={m.imageUrl}
-                          alt={m.name}
-                          className="h-12 w-12 rounded-lg object-cover shrink-0"
-                        />
-                      )}
-                      <div className="min-w-0">
-                        <div className="text-[10px] font-bold uppercase text-slate-400">
-                          {cat?.icon} {m.brand} {m.barcode ? `• #${m.barcode}` : ''}
-                        </div>
-                        <div className="font-bold text-sm text-navy truncate">{m.name}</div>
-                        <div className="text-xs text-slate-500 mt-0.5">
-                          {m.defaultVariants
-                            .map((v) => `${v.label}: ${formatINR(v.mrpPaise)}`)
-                            .join(' | ')}
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {masterItems.map((m) => {
+                  const cat = typeof m.categoryId === 'object' ? m.categoryId : null;
+                  return (
+                    <div
+                      key={m._id}
+                      className="rounded-xl border border-slate-200 p-3.5 flex items-start justify-between gap-2"
+                    >
+                      <div className="flex gap-3 min-w-0">
+                        {m.imageUrl && (
+                          <img
+                            src={m.imageUrl}
+                            alt={m.name}
+                            className="h-12 w-12 rounded-lg object-cover shrink-0"
+                          />
+                        )}
+                        <div className="min-w-0">
+                          <div className="text-[10px] font-bold uppercase text-slate-400">
+                            {cat?.icon} {m.brand} {m.barcode ? `• #${m.barcode}` : ''}
+                          </div>
+                          <div className="font-bold text-sm text-navy truncate">{m.name}</div>
+                          <div className="text-xs text-slate-500 mt-0.5">
+                            {m.defaultVariants
+                              .map((v) => `${v.label}: ${formatINR(v.mrpPaise)}`)
+                              .join(' | ')}
+                          </div>
                         </div>
                       </div>
+                      <button
+                        onClick={() => handleDeleteMaster(m._id)}
+                        className="p-1.5 text-slate-400 hover:text-rose-600 shrink-0"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
                     </div>
-                    <button
-                      onClick={() => handleDeleteMaster(m._id)}
-                      className="p-1.5 text-slate-400 hover:text-rose-600 shrink-0"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
-                );
-              })}
+                  );
+                })}
+              </div>
             </div>
-          </div>
+          )}
         </div>
       )}
 
-      {/* CITIES TAB */}
-      {tab === 'cities' && (
-        <div className="grid gap-5 lg:grid-cols-12">
-          <form
-            onSubmit={handleCreateCity}
-            className="lg:col-span-5 rounded-2xl bg-white p-5 border border-slate-200 space-y-3 h-fit"
-          >
-            <h3 className="font-extrabold text-navy text-sm">Launch New Town / City</h3>
-            <div className="grid grid-cols-2 gap-2">
-              <input
-                required
-                placeholder="City Name"
-                value={newCity.name}
-                onChange={(e) => setNewCity({ ...newCity, name: e.target.value })}
-                className="rounded-xl border border-slate-200 px-3 py-2 text-xs"
-              />
-              <input
-                required
-                placeholder="State"
-                value={newCity.state}
-                onChange={(e) => setNewCity({ ...newCity, state: e.target.value })}
-                className="rounded-xl border border-slate-200 px-3 py-2 text-xs"
-              />
-            </div>
-
-            <LeafletMapPicker
-              lat={newCity.lat}
-              lng={newCity.lng}
-              onChange={(lat, lng) => setNewCity({ ...newCity, lat, lng })}
-              height="160px"
-            />
-
-            <div className="grid grid-cols-2 gap-2">
-              <input
-                placeholder="Delivery Fee ₹"
-                value={newCity.deliveryRupees}
-                onChange={(e) => setNewCity({ ...newCity, deliveryRupees: e.target.value })}
-                className="rounded-xl border border-slate-200 px-3 py-2 text-xs"
-              />
-              <input
-                placeholder="Free Above ₹"
-                value={newCity.freeAboveRupees}
-                onChange={(e) => setNewCity({ ...newCity, freeAboveRupees: e.target.value })}
-                className="rounded-xl border border-slate-200 px-3 py-2 text-xs"
-              />
-              <input
-                placeholder="Rider Pay ₹"
-                value={newCity.riderPayoutRupees}
-                onChange={(e) => setNewCity({ ...newCity, riderPayoutRupees: e.target.value })}
-                className="rounded-xl border border-slate-200 px-3 py-2 text-xs"
-              />
-              <input
-                placeholder="COD Limit ₹"
-                value={newCity.cashLimitRupees}
-                onChange={(e) => setNewCity({ ...newCity, cashLimitRupees: e.target.value })}
-                className="rounded-xl border border-slate-200 px-3 py-2 text-xs"
-              />
-            </div>
-            <button type="submit" className="w-full rounded-xl bg-saffron py-2 text-xs font-bold text-white">
-              Add City to MongoDB
-            </button>
-          </form>
-
-          <div className="lg:col-span-7 grid gap-3 sm:grid-cols-2 h-fit">
-            {cities.map((c) => (
-              <div key={c._id} className="rounded-2xl bg-white p-4 border border-slate-200 space-y-2">
-                <div className="flex items-center justify-between">
-                  <h4 className="font-extrabold text-navy">
-                    {c.name}, {c.state}
-                  </h4>
-                  <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700">
-                    Active
-                  </span>
-                </div>
-                <div className="grid grid-cols-2 gap-1.5 text-xs text-slate-600">
-                  <div>
-                    Delivery Fee:{' '}
-                    <span className="font-bold">{formatINR(c.defaultDeliveryFeePaise)}</span>
-                  </div>
-                  <div>
-                    Free Above:{' '}
-                    <span className="font-bold">{formatINR(c.freeDeliveryAbovePaise)}</span>
-                  </div>
-                  <div>
-                    Rider Payout:{' '}
-                    <span className="font-bold">{formatINR(c.defaultRiderPayoutPaise)}</span>
-                  </div>
-                  <div>
-                    Cash Limit:{' '}
-                    <span className="font-bold">{formatINR(c.riderCashLimitPaise)}</span>
-                  </div>
-                </div>
-              </div>
+      {section === 'stores' && (
+        <div className="space-y-4">
+          <div className="flex gap-2 border-b border-slate-200 pb-3">
+            {[
+              { id: 'all', label: `All Stores (${stores.length})` },
+              {
+                id: 'pending',
+                label: `Pending Approval (${stores.filter((s) => !s.isApproved).length})`,
+              },
+              {
+                id: 'payouts',
+                label: `Payable Due (${stores.filter((s) => s.payableBalancePaise > 0).length})`,
+              },
+            ].map((t) => (
+              <button
+                key={t.id}
+                onClick={() => setStoreTab(t.id as typeof storeTab)}
+                className={`rounded-xl px-4 py-2 text-xs font-bold ${
+                  storeTab === t.id
+                    ? 'bg-navy text-white'
+                    : 'bg-white text-slate-600 border border-slate-200'
+                }`}
+              >
+                {t.label}
+              </button>
             ))}
           </div>
+
+          <div className="grid gap-4 md:grid-cols-2">
+            {filteredStores.map((s) => {
+              const city = typeof s.cityId === 'object' ? s.cityId.name : '';
+              const owner = typeof s.ownerId === 'object' ? s.ownerId.name : '';
+              return (
+                <div
+                  key={s._id}
+                  className="rounded-2xl bg-white p-5 border border-slate-200 flex items-center justify-between gap-3"
+                >
+                  <div>
+                    <h4 className="font-extrabold text-navy">{s.name}</h4>
+                    <p className="text-xs text-slate-500">
+                      {city} • Owner: {owner} • Commission {s.commissionPercent}%
+                    </p>
+                    <p className="text-xs font-semibold text-emerald-700 mt-1">
+                      Payable: {formatINR(s.payableBalancePaise)} (Sales {formatINR(s.totalSalesPaise)})
+                    </p>
+                  </div>
+                  <div className="flex gap-2">
+                    <button
+                      onClick={() => handleToggleStoreApproval(s)}
+                      className={`rounded-xl px-3 py-2 text-xs font-bold ${
+                        s.isApproved
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : 'bg-amber-100 text-amber-800'
+                      }`}
+                    >
+                      {s.isApproved ? 'Approved' : 'Approve'}
+                    </button>
+                    <button
+                      disabled={s.payableBalancePaise <= 0}
+                      onClick={() => handleSettleStore(s)}
+                      className="rounded-xl bg-[#0C831F] px-3 py-2 text-xs font-bold text-white disabled:opacity-40"
+                    >
+                      Settle
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         </div>
       )}
 
-      {/* STORES & SETTLEMENTS TAB */}
-      {tab === 'stores' && (
-        <div className="grid gap-4 md:grid-cols-2">
-          {stores.map((s) => {
-            const city = typeof s.cityId === 'object' ? s.cityId.name : '';
-            const owner = typeof s.ownerId === 'object' ? s.ownerId.name : '';
-            return (
-              <div
-                key={s._id}
-                className="rounded-2xl bg-white p-5 border border-slate-200 flex items-center justify-between gap-3"
-              >
-                <div>
-                  <h4 className="font-extrabold text-navy">{s.name}</h4>
-                  <p className="text-xs text-slate-500">
-                    {city} • Owner: {owner} • Commission {s.commissionPercent}%
-                  </p>
-                  <p className="text-xs font-semibold text-emerald-700 mt-1">
-                    Payable: {formatINR(s.payableBalancePaise)} (Sales {formatINR(s.totalSalesPaise)})
-                  </p>
-                </div>
-                <div className="flex gap-2">
-                  <button
-                    onClick={() => handleToggleStoreApproval(s)}
-                    className={`rounded-xl px-3 py-2 text-xs font-bold ${
-                      s.isApproved
-                        ? 'bg-emerald-100 text-emerald-800'
-                        : 'bg-amber-100 text-amber-800'
-                    }`}
-                  >
-                    {s.isApproved ? 'Approved' : 'Approve'}
-                  </button>
-                  <button
-                    disabled={s.payableBalancePaise <= 0}
-                    onClick={() => handleSettleStore(s)}
-                    className="rounded-xl bg-forest px-3 py-2 text-xs font-bold text-white disabled:opacity-40"
-                  >
-                    Settle
-                  </button>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
-
-      {/* USERS & ROLES TAB */}
-      {tab === 'users' && (
-        <div className="space-y-4">
+      {section === 'users' && (
+        <div className="space-y-5">
+          {/* Manual creation strictly for Admin (city_manager) & Store Owner */}
           <form
-            onSubmit={handleCreateUser}
-            className="rounded-2xl bg-white p-4 border border-slate-200 grid gap-3 sm:grid-cols-5"
+            onSubmit={handleCreateStaff}
+            className="rounded-2xl bg-white p-5 border border-slate-200 space-y-3"
           >
-            <input
-              required
-              maxLength={10}
-              placeholder="10-digit Mobile"
-              value={newUser.phone}
-              onChange={(e) => setNewUser({ ...newUser, phone: e.target.value })}
-              className="rounded-xl border border-slate-200 px-3 py-2 text-xs"
-            />
-            <input
-              required
-              placeholder="Full Name"
-              value={newUser.name}
-              onChange={(e) => setNewUser({ ...newUser, name: e.target.value })}
-              className="rounded-xl border border-slate-200 px-3 py-2 text-xs"
-            />
-            <select
-              value={newUser.role}
-              onChange={(e) => setNewUser({ ...newUser, role: e.target.value as UserRole })}
-              className="rounded-xl border border-slate-200 px-3 py-2 text-xs"
-            >
-              <option value="customer">Customer</option>
-              <option value="store_owner">Store Owner</option>
-              <option value="delivery_partner">Delivery Partner</option>
-              <option value="city_manager">City Manager</option>
-              <option value="super_admin">Super Admin</option>
-            </select>
-            <select
-              value={newUser.cityId}
-              onChange={(e) => setNewUser({ ...newUser, cityId: e.target.value })}
-              className="rounded-xl border border-slate-200 px-3 py-2 text-xs"
-            >
-              <option value="">Global / No City</option>
-              {cities.map((c) => (
-                <option key={c._id} value={c._id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-            <button type="submit" className="rounded-xl bg-navy text-xs font-bold text-white py-2">
-              + Create Staff / User
-            </button>
+            <div>
+              <h3 className="font-extrabold text-navy text-sm">
+                Create Admin or Store Owner Manually
+              </h3>
+              <p className="text-xs text-slate-500">
+                Super Admin creates City Admins and Store Owners here. Store Owners, Delivery Partners, and Customers can also register directly on the website.
+              </p>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-5">
+              <input
+                required
+                maxLength={10}
+                placeholder="10-digit Mobile"
+                value={newUser.phone}
+                onChange={(e) =>
+                  setNewUser({ ...newUser, phone: e.target.value.replace(/\D/g, '') })
+                }
+                className="rounded-xl border border-slate-200 px-3 py-2 text-xs"
+              />
+              <input
+                required
+                placeholder="Full Name"
+                value={newUser.name}
+                onChange={(e) => setNewUser({ ...newUser, name: e.target.value })}
+                className="rounded-xl border border-slate-200 px-3 py-2 text-xs"
+              />
+              <select
+                value={newUser.role}
+                onChange={(e) =>
+                  setNewUser({
+                    ...newUser,
+                    role: e.target.value as 'city_manager' | 'store_owner',
+                  })
+                }
+                className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold"
+              >
+                <option value="city_manager">Admin (City Manager)</option>
+                <option value="store_owner">Store Owner</option>
+              </select>
+              <select
+                value={newUser.cityId}
+                onChange={(e) => setNewUser({ ...newUser, cityId: e.target.value })}
+                className="rounded-xl border border-slate-200 px-3 py-2 text-xs"
+              >
+                <option value="">Select City...</option>
+                {cities.map((c) => (
+                  <option key={c._id} value={c._id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="submit"
+                className="rounded-xl bg-saffron text-xs font-bold text-white py-2"
+              >
+                + Create Account
+              </button>
+            </div>
           </form>
 
+          {/* Role Filter Tabs */}
+          <div className="flex flex-wrap gap-2">
+            {[
+              { id: 'all', label: `All (${users.length})` },
+              {
+                id: 'city_manager',
+                label: `Admins (${users.filter((u) => u.role === 'city_manager').length})`,
+              },
+              {
+                id: 'store_owner',
+                label: `Store Owners (${users.filter((u) => u.role === 'store_owner').length})`,
+              },
+              {
+                id: 'delivery_partner',
+                label: `Delivery Partners (${users.filter((u) => u.role === 'delivery_partner').length})`,
+              },
+              {
+                id: 'customer',
+                label: `Customers (${users.filter((u) => u.role === 'customer').length})`,
+              },
+            ].map((t) => (
+              <button
+                key={t.id}
+                onClick={() => setUserFilterTab(t.id as typeof userFilterTab)}
+                className={`rounded-xl px-3.5 py-1.5 text-xs font-bold ${
+                  userFilterTab === t.id
+                    ? 'bg-navy text-white'
+                    : 'bg-white text-slate-600 border border-slate-200'
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+
           <div className="rounded-2xl bg-white border border-slate-200 divide-y divide-slate-100">
-            {users.map((u) => {
+            {filteredUsers.map((u) => {
               const city = typeof u.cityId === 'object' && u.cityId ? u.cityId.name : 'Global';
               return (
-                <div key={u._id} className="px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div
+                  key={u._id}
+                  className="px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs"
+                >
                   <div>
                     <span className="font-bold text-navy">{u.name}</span>{' '}
                     <span className="text-slate-500">(+91 {u.phone})</span>
@@ -807,7 +925,7 @@ export function AdminPanel() {
                     <option value="customer">customer</option>
                     <option value="store_owner">store_owner</option>
                     <option value="delivery_partner">delivery_partner</option>
-                    <option value="city_manager">city_manager</option>
+                    <option value="city_manager">city_manager (Admin)</option>
                     <option value="super_admin">super_admin</option>
                   </select>
                 </div>
@@ -817,8 +935,7 @@ export function AdminPanel() {
         </div>
       )}
 
-      {/* CENTRAL LEDGER TAB */}
-      {tab === 'ledger' && (
+      {section === 'ledger' && (
         <div className="rounded-2xl bg-white p-5 border border-slate-200 divide-y divide-slate-100">
           {ledger.length === 0 ? (
             <p className="text-xs text-slate-500 py-4">No ledger transactions recorded yet.</p>
@@ -853,8 +970,7 @@ export function AdminPanel() {
         </div>
       )}
 
-      {/* PLATFORM SETTINGS TAB */}
-      {tab === 'settings' && (
+      {section === 'settings' && (
         <form
           onSubmit={handleSaveSettings}
           className="max-w-xl rounded-2xl bg-white p-6 border border-slate-200 space-y-4"
@@ -879,7 +995,7 @@ export function AdminPanel() {
             </div>
             <div>
               <label className="block text-xs font-bold text-slate-600 mb-1">
-                Doorstep UPI ID (for Rider QR)
+                Doorstep UPI ID
               </label>
               <input
                 placeholder="e.g. merchant@bank"
@@ -920,13 +1036,13 @@ export function AdminPanel() {
           </div>
           <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 text-xs text-slate-600 space-y-1">
             <div>
-              Cloudinary Status:{' '}
+              Cloudinary:{' '}
               <strong className={integrations?.cloudinaryConfigured ? 'text-forest' : 'text-amber-700'}>
                 {integrations?.cloudinaryConfigured ? 'Connected' : 'Not Configured'}
               </strong>
             </div>
             <div>
-              Razorpay Status:{' '}
+              Razorpay:{' '}
               <strong className={integrations?.razorpayConfigured ? 'text-forest' : 'text-amber-700'}>
                 {integrations?.razorpayConfigured ? 'Connected' : 'Not Configured'}
               </strong>
@@ -937,6 +1053,6 @@ export function AdminPanel() {
           </button>
         </form>
       )}
-    </div>
+    </DashboardLayout>
   );
 }

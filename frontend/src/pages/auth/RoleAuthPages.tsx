@@ -32,9 +32,9 @@ export function StoreOwnerAuthPage() {
     <PortalAuthForm
       portalRole="store_owner"
       badgeText="Store Owner Portal"
-      title="Store Owner Sign In"
-      subtitle="Sign in with your registered Store Owner mobile number"
-      allowSignUp={false}
+      title="Store Owner Sign In & Sign Up"
+      subtitle="Register your shop directly or sign in to manage orders & inventory"
+      allowSignUp={true}
       icon={Store}
     />
   );

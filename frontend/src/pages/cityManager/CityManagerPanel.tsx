@@ -4,6 +4,7 @@ import { apiFetch, formatINR } from '../../api/client';
 import { useApp } from '../../context/AppContext';
 import { Order, Store, User } from '../../types';
 import { StatusBadge } from '../../components/StatusBadge';
+import { DashboardLayout, SidebarNavItem } from '../../components/DashboardLayout';
 
 interface CityAnalytics {
   totalOrders: number;
@@ -18,7 +19,9 @@ interface CityAnalytics {
 
 export function CityManagerPanel() {
   const { user, socket, showToast } = useApp();
-  const [tab, setTab] = useState<'dispatch' | 'riders' | 'stores' | 'provision'>('dispatch');
+  const [section, setSection] = useState<'dispatch' | 'riders' | 'stores' | 'provision'>('dispatch');
+  const [dispatchTab, setDispatchTab] = useState<'active' | 'completed'>('active');
+
   const [analytics, setAnalytics] = useState<CityAnalytics | null>(null);
   const [orders, setOrders] = useState<Order[]>([]);
   const [riders, setRiders] = useState<User[]>([]);
@@ -27,7 +30,7 @@ export function CityManagerPanel() {
   const [newStaff, setNewStaff] = useState({
     phone: '',
     name: '',
-    role: 'store_owner' as 'store_owner' | 'delivery_partner',
+    role: 'delivery_partner' as 'delivery_partner' | 'store_owner',
     vehicleNumber: '',
   });
 
@@ -134,7 +137,7 @@ export function CityManagerPanel() {
           vehicleNumber: newStaff.role === 'delivery_partner' ? newStaff.vehicleNumber : undefined,
         }),
       });
-      setNewStaff({ phone: '', name: '', role: 'store_owner', vehicleNumber: '' });
+      setNewStaff({ phone: '', name: '', role: 'delivery_partner', vehicleNumber: '' });
       await loadCityData();
       showToast('Account created in your city!');
     } catch (err) {
@@ -142,70 +145,75 @@ export function CityManagerPanel() {
     }
   };
 
-  return (
-    <div className="mx-auto max-w-7xl px-4 py-6 space-y-6">
-      <div>
-        <h1 className="text-2xl font-extrabold text-navy">Admin Portal — {cityName}</h1>
-        <p className="text-sm text-slate-500">
-          City dispatch, rider COD cash reconciliation, store approvals &amp; local partner provisioning
-        </p>
-      </div>
+  const navItems: SidebarNavItem[] = [
+    { id: 'dispatch', label: 'Dispatch Board', icon: Bike, badge: orders.length },
+    { id: 'riders', label: 'Riders & Cash Desk', icon: Banknote, badge: riders.length },
+    { id: 'stores', label: 'City Stores', icon: StoreIcon, badge: stores.length },
+    { id: 'provision', label: 'Create Rider / Store', icon: UserPlus },
+  ];
 
-      {analytics && (
-        <div className="grid gap-3 sm:grid-cols-4">
-          <div className="rounded-2xl bg-white p-4 border border-slate-200">
-            <div className="text-xs font-bold text-slate-500">City GMV</div>
-            <div className="text-2xl font-black text-navy mt-1">{formatINR(analytics.gmvPaise)}</div>
-          </div>
-          <div className="rounded-2xl bg-white p-4 border border-slate-200">
-            <div className="text-xs font-bold text-slate-500">Active / Total Orders</div>
-            <div className="text-2xl font-black text-saffron mt-1">
-              {analytics.activeOrders} / {analytics.totalOrders}
+  const activeOrders = orders.filter(
+    (o) => !['DELIVERED', 'REJECTED', 'CANCELLED'].includes(o.status)
+  );
+  const completedOrders = orders.filter((o) =>
+    ['DELIVERED', 'REJECTED', 'CANCELLED'].includes(o.status)
+  );
+  const shownOrders = dispatchTab === 'active' ? activeOrders : completedOrders;
+
+  return (
+    <DashboardLayout
+      roleBadge={`Admin • ${cityName}`}
+      title={`Admin Portal — ${cityName}`}
+      subtitle="City dispatch, rider COD cash desk, store approvals & partner creation"
+      navItems={navItems}
+      activeId={section}
+      onSelect={(id) => setSection(id as typeof section)}
+      sidebarExtra={
+        analytics && (
+          <div className="grid grid-cols-2 gap-2 text-xs">
+            <div className="rounded-xl bg-white/10 p-2.5">
+              <div className="text-[10px] text-slate-300">City GMV</div>
+              <div className="font-extrabold text-white">{formatINR(analytics.gmvPaise)}</div>
+            </div>
+            <div className="rounded-xl bg-white/10 p-2.5">
+              <div className="text-[10px] text-slate-300">Active</div>
+              <div className="font-extrabold text-amber-300">{analytics.activeOrders} orders</div>
             </div>
           </div>
-          <div className="rounded-2xl bg-white p-4 border border-slate-200">
-            <div className="text-xs font-bold text-slate-500">City Stores</div>
-            <div className="text-2xl font-black text-navy mt-1">{analytics.storesCount}</div>
-          </div>
-          <div className="rounded-2xl bg-white p-4 border border-slate-200">
-            <div className="text-xs font-bold text-slate-500">City Riders</div>
-            <div className="text-2xl font-black text-forest mt-1">{analytics.ridersCount}</div>
-          </div>
-        </div>
-      )}
-
-      <div className="flex flex-wrap gap-2">
-        {[
-          { id: 'dispatch', label: `Live Dispatch (${orders.length})`, icon: Bike },
-          { id: 'riders', label: `Rider Cash Desk (${riders.length})`, icon: Banknote },
-          { id: 'stores', label: `City Stores (${stores.length})`, icon: StoreIcon },
-          { id: 'provision', label: 'Add Store Owner / Rider', icon: UserPlus },
-        ].map((t) => {
-          const Icon = t.icon;
-          return (
+        )
+      }
+    >
+      {section === 'dispatch' && (
+        <div className="space-y-4">
+          <div className="flex gap-2 border-b border-slate-200 pb-3">
             <button
-              key={t.id}
-              onClick={() => setTab(t.id as typeof tab)}
-              className={`flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold border ${
-                tab === t.id
-                  ? 'bg-navy text-white border-navy'
-                  : 'bg-white text-slate-600 border-slate-200'
+              onClick={() => setDispatchTab('active')}
+              className={`rounded-xl px-4 py-2 text-xs font-bold ${
+                dispatchTab === 'active'
+                  ? 'bg-navy text-white'
+                  : 'bg-white text-slate-600 border border-slate-200'
               }`}
             >
-              <Icon className="w-4 h-4" /> {t.label}
+              Active Orders ({activeOrders.length})
             </button>
-          );
-        })}
-      </div>
+            <button
+              onClick={() => setDispatchTab('completed')}
+              className={`rounded-xl px-4 py-2 text-xs font-bold ${
+                dispatchTab === 'completed'
+                  ? 'bg-navy text-white'
+                  : 'bg-white text-slate-600 border border-slate-200'
+              }`}
+            >
+              Completed / Cancelled ({completedOrders.length})
+            </button>
+          </div>
 
-      {tab === 'dispatch' && (
-        <div className="space-y-3">
-          {orders.length === 0 ? (
+          {shownOrders.length === 0 ? (
             <div className="rounded-2xl bg-white p-8 text-center border border-slate-200 text-sm text-slate-500">
-              No orders in {cityName} yet.
+              No orders in this tab.
             </div>
           ) : (
-            orders.map((order) => {
+            shownOrders.map((order) => {
               const store = typeof order.storeId === 'object' ? order.storeId : null;
               const rider =
                 order.deliveryPartnerId && typeof order.deliveryPartnerId === 'object'
@@ -272,7 +280,7 @@ export function CityManagerPanel() {
         </div>
       )}
 
-      {tab === 'riders' && (
+      {section === 'riders' && (
         <div className="grid gap-4 md:grid-cols-2">
           {riders.map((r) => (
             <div key={r._id} className="rounded-2xl bg-white p-5 border border-slate-200 space-y-3">
@@ -321,7 +329,7 @@ export function CityManagerPanel() {
                 <button
                   disabled={(r.riderProfile?.earningsBalancePaise ?? 0) === 0}
                   onClick={() => settleRiderEarnings(r)}
-                  className="flex-1 rounded-xl bg-forest py-2 text-xs font-bold text-white disabled:opacity-40"
+                  className="flex-1 rounded-xl bg-[#0C831F] py-2 text-xs font-bold text-white disabled:opacity-40"
                 >
                   Pay Trip Earnings
                 </button>
@@ -331,7 +339,7 @@ export function CityManagerPanel() {
         </div>
       )}
 
-      {tab === 'stores' && (
+      {section === 'stores' && (
         <div className="grid gap-4 md:grid-cols-2">
           {stores.map((s) => (
             <div
@@ -362,16 +370,16 @@ export function CityManagerPanel() {
         </div>
       )}
 
-      {tab === 'provision' && (
+      {section === 'provision' && (
         <form
           onSubmit={handleProvisionAccount}
           className="max-w-lg rounded-2xl bg-white p-6 border border-slate-200 space-y-3"
         >
           <h3 className="font-extrabold text-navy">
-            Provision Store Owner or Delivery Partner ({cityName})
+            Create Delivery Partner or Store Owner ({cityName})
           </h3>
           <p className="text-xs text-slate-500">
-            Store Owners created here can immediately sign in at <code>/store-owner/login</code> using their mobile OTP.
+            Delivery Partners and Store Owners can also register directly on the website.
           </p>
           <input
             required
@@ -393,13 +401,13 @@ export function CityManagerPanel() {
             onChange={(e) =>
               setNewStaff({
                 ...newStaff,
-                role: e.target.value as 'store_owner' | 'delivery_partner',
+                role: e.target.value as 'delivery_partner' | 'store_owner',
               })
             }
             className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold"
           >
-            <option value="store_owner">Store Owner</option>
             <option value="delivery_partner">Delivery Partner</option>
+            <option value="store_owner">Store Owner</option>
           </select>
           {newStaff.role === 'delivery_partner' && (
             <input
@@ -409,11 +417,11 @@ export function CityManagerPanel() {
               className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
             />
           )}
-          <button type="submit" className="rounded-xl bg-saffron px-5 py-2 text-xs font-bold text-white">
+          <button type="submit" className="rounded-xl bg-saffron px-5 py-2.5 text-xs font-bold text-white">
             Create Account
           </button>
         </form>
       )}
-    </div>
+    </DashboardLayout>
   );
 }

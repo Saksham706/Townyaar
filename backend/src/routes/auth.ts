@@ -58,9 +58,9 @@ router.post('/send-otp', async (req, res, next) => {
     }
 
     if (mode === 'signup') {
-      if (portalRole && !['customer', 'delivery_partner'].includes(portalRole)) {
+      if (portalRole && !['customer', 'delivery_partner', 'store_owner'].includes(portalRole)) {
         throw new AppError(
-          `Self sign-up is only available for Customer and Delivery Partner. ${ROLE_LABEL[portalRole]} accounts are provisioned by Admin.`,
+          `Self sign-up is not available for ${ROLE_LABEL[portalRole]}. Accounts are provisioned by Super Admin.`,
           403
         );
       }
@@ -77,9 +77,9 @@ router.post('/send-otp', async (req, res, next) => {
           const targetLabel = portalRole ? ROLE_LABEL[portalRole] : 'user';
           throw new AppError(
             `No ${targetLabel} account found for +91 ${phone}. ${
-              portalRole && ['customer', 'delivery_partner'].includes(portalRole)
+              portalRole && ['customer', 'delivery_partner', 'store_owner'].includes(portalRole)
                 ? 'Please switch to Sign Up.'
-                : 'Please contact your administrator.'
+                : 'Please contact Super Admin.'
             }`,
             404
           );
@@ -152,13 +152,13 @@ router.post('/verify-otp', async (req, res, next) => {
       let assignedRole: UserRole = 'customer';
       if (canBootstrap) {
         assignedRole = 'super_admin';
-      } else if (portalRole === 'delivery_partner') {
-        assignedRole = 'delivery_partner';
+      } else if (portalRole === 'delivery_partner' || portalRole === 'store_owner') {
+        assignedRole = portalRole;
       } else if (!portalRole || portalRole === 'customer') {
         assignedRole = 'customer';
       } else {
         throw new AppError(
-          `${ROLE_LABEL[portalRole]} accounts cannot self-register and must be created by an Admin.`,
+          `${ROLE_LABEL[portalRole]} accounts cannot self-register and must be created by Super Admin.`,
           403
         );
       }

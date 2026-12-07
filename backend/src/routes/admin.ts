@@ -93,9 +93,19 @@ router.post('/users', requireAuth, requireRole('super_admin', 'city_manager'), a
       })
       .parse(req.body);
 
-    if (req.user!.role === 'city_manager') {
-      if (!['store_owner', 'delivery_partner', 'customer'].includes(data.role)) {
-        throw new AppError('City Admin can only provision Store Owners, Delivery Partners, or Customers', 403);
+    if (req.user!.role === 'super_admin') {
+      if (!['city_manager', 'store_owner'].includes(data.role)) {
+        throw new AppError(
+          'Super Admin can only manually create Admin (City Manager) and Store Owner accounts. Delivery Partners and Customers register directly or via City Admin.',
+          403
+        );
+      }
+    } else if (req.user!.role === 'city_manager') {
+      if (!['delivery_partner', 'store_owner'].includes(data.role)) {
+        throw new AppError(
+          'Admin can only manually create Delivery Partner and Store Owner accounts',
+          403
+        );
       }
     }
 

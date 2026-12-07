@@ -39,7 +39,7 @@ router.get('/', async (req, res, next) => {
 
     const products = await StoreProduct.find(filter)
       .populate('categoryId', 'name slug icon')
-      .populate('storeId', 'name isOpen cityId')
+      .populate('storeId', 'name isOpen isApproved cityId address avgPrepMinutes deliveryRadiusKm location commissionPercent ratingAvg ratingCount')
       .sort({ isAvailable: -1, name: 1 })
       .lean();
 

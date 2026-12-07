@@ -8,15 +8,17 @@ import {
   CheckCircle2,
   QrCode,
   Banknote,
+  ListChecks,
 } from 'lucide-react';
 import { apiFetch, formatINR } from '../../api/client';
 import { useApp } from '../../context/AppContext';
 import { LedgerEntry, Order } from '../../types';
 import { StatusBadge } from '../../components/StatusBadge';
+import { DashboardLayout, SidebarNavItem } from '../../components/DashboardLayout';
 
 export function RiderPanel() {
   const { user, platformConfig, refreshUser, socket, showToast } = useApp();
-  const [tab, setTab] = useState<'active' | 'available' | 'ledger'>('active');
+  const [section, setSection] = useState<'active' | 'available' | 'ledger'>('active');
   const [myOrders, setMyOrders] = useState<Order[]>([]);
   const [availableOrders, setAvailableOrders] = useState<Order[]>([]);
   const [cashInHandPaise, setCashInHandPaise] = useState(0);
@@ -85,7 +87,7 @@ export function RiderPanel() {
         body: JSON.stringify({}),
       });
       await loadRiderData();
-      setTab('active');
+      setSection('active');
       showToast('Trip accepted!');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Could not accept trip');
@@ -126,91 +128,63 @@ export function RiderPanel() {
   const cashPercent =
     cashLimitPaise > 0 ? Math.min(100, Math.round((cashInHandPaise / cashLimitPaise) * 100)) : 0;
 
-  return (
-    <div className="mx-auto max-w-4xl px-4 py-6 space-y-5">
-      <div className="rounded-2xl bg-white p-5 border border-slate-200 shadow-xs space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-navy text-white">
-              <Bike className="w-6 h-6 text-saffron" />
-            </div>
-            <div>
-              <h1 className="text-lg font-extrabold text-navy">{user.name}</h1>
-              <p className="text-xs text-slate-500">
-                {user.riderProfile?.vehicleNumber || user.riderProfile?.vehicleType || 'Delivery Partner'} •{' '}
-                {totalDeliveries} deliveries completed
-              </p>
-            </div>
-          </div>
+  const navItems: SidebarNavItem[] = [
+    { id: 'active', label: 'My Assigned Trips', icon: Bike, badge: myOrders.length },
+    { id: 'available', label: 'Open City Queue', icon: ListChecks, badge: availableOrders.length },
+    { id: 'ledger', label: 'Earnings & COD Ledger', icon: Wallet },
+  ];
 
+  return (
+    <DashboardLayout
+      roleBadge="Delivery Partner"
+      title={`Rider Hub — ${user.name}`}
+      subtitle={`${user.riderProfile?.vehicleNumber || user.riderProfile?.vehicleType || 'Fleet'} • ${totalDeliveries} deliveries completed`}
+      navItems={navItems}
+      activeId={section}
+      onSelect={(id) => setSection(id as typeof section)}
+      sidebarExtra={
+        <div className="space-y-2.5">
           <button
             onClick={toggleOnline}
-            className={`rounded-full px-4 py-2 text-xs font-extrabold transition ${
-              isOnline ? 'bg-emerald-600 text-white' : 'bg-slate-200 text-slate-700'
+            className={`w-full rounded-xl py-2 text-xs font-extrabold transition ${
+              isOnline ? 'bg-emerald-500 text-white' : 'bg-white/10 text-slate-300'
             }`}
           >
-            {isOnline ? '● ONLINE (Ready for Trips)' : '○ OFFLINE'}
+            {isOnline ? '● ONLINE (Active)' : '○ OFFLINE'}
           </button>
-        </div>
-
-        <div className="grid gap-3 sm:grid-cols-2">
-          <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3.5">
-            <div className="text-xs font-bold text-emerald-700">Trip Earnings Payable</div>
-            <div className="text-xl font-black text-emerald-900 mt-0.5">
-              {formatINR(earningsBalancePaise)}
-            </div>
-          </div>
-
-          <div
-            className={`rounded-xl border p-3.5 ${
-              codBlocked ? 'bg-rose-50 border-rose-300' : 'bg-amber-50 border-amber-200'
-            }`}
-          >
-            <div className="flex items-center justify-between text-xs font-bold">
-              <span className={codBlocked ? 'text-rose-700' : 'text-amber-800'}>
-                COD Cash-in-Hand
-              </span>
+          <div className="rounded-xl bg-white/10 p-2.5 text-xs">
+            <div className="flex justify-between text-[10px] text-slate-300">
+              <span>COD Cash</span>
               <span>
                 {formatINR(cashInHandPaise)} / {formatINR(cashLimitPaise)}
               </span>
             </div>
-            <div className="mt-2 h-2 w-full rounded-full bg-white overflow-hidden">
+            <div className="mt-1.5 h-1.5 w-full rounded-full bg-white/20 overflow-hidden">
               <div
-                className={`h-full ${codBlocked ? 'bg-rose-600' : 'bg-saffron'}`}
+                className={`h-full ${codBlocked ? 'bg-rose-400' : 'bg-saffron'}`}
                 style={{ width: `${cashPercent}%` }}
               />
             </div>
-            {codBlocked && (
-              <p className="mt-1.5 flex items-center gap-1 text-[11px] font-bold text-rose-700">
-                <AlertTriangle className="w-3.5 h-3.5" />
-                Cash limit reached! Deposit COD cash with City Manager to unlock COD trips.
-              </p>
-            )}
           </div>
         </div>
-      </div>
+      }
+      headerActions={
+        <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-1.5 text-right">
+          <div className="text-[10px] font-bold text-emerald-700 uppercase">Earnings</div>
+          <div className="text-sm font-black text-emerald-900">
+            {formatINR(earningsBalancePaise)}
+          </div>
+        </div>
+      }
+    >
+      {codBlocked && (
+        <div className="mb-4 rounded-xl bg-rose-50 border border-rose-200 px-4 py-3 text-xs font-bold text-rose-700 flex items-center gap-2">
+          <AlertTriangle className="w-4 h-4 shrink-0" />
+          Cash-in-Hand limit reached! Deposit collected COD cash with your City Admin to unlock new COD trips.
+        </div>
+      )}
 
-      <div className="flex gap-2">
-        {[
-          { id: 'active', label: `My Assigned Trips (${myOrders.length})` },
-          { id: 'available', label: `Open City Queue (${availableOrders.length})` },
-          { id: 'ledger', label: 'Earnings & COD Ledger' },
-        ].map((t) => (
-          <button
-            key={t.id}
-            onClick={() => setTab(t.id as typeof tab)}
-            className={`rounded-xl px-4 py-2 text-xs font-bold border ${
-              tab === t.id
-                ? 'bg-navy text-white border-navy'
-                : 'bg-white text-slate-600 border-slate-200'
-            }`}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
-
-      {tab === 'available' && (
+      {section === 'available' && (
         <div className="space-y-3">
           {availableOrders.length === 0 ? (
             <div className="rounded-2xl bg-white p-8 text-center border border-slate-200 text-sm text-slate-500">
@@ -257,11 +231,11 @@ export function RiderPanel() {
         </div>
       )}
 
-      {tab === 'active' && (
+      {section === 'active' && (
         <div className="space-y-4">
           {myOrders.length === 0 ? (
             <div className="rounded-2xl bg-white p-8 text-center border border-slate-200 text-sm text-slate-500">
-              No assigned trips yet. Check &quot;Open City Queue&quot; or wait for dispatch.
+              No assigned trips yet. Check &quot;Open City Queue&quot; or wait for Admin dispatch.
             </div>
           ) : (
             myOrders.map((order) => {
@@ -425,7 +399,7 @@ export function RiderPanel() {
                         />
                         <button
                           onClick={() => handleDeliver(order)}
-                          className="flex-1 flex items-center justify-center gap-1 rounded-xl bg-forest py-2 text-xs font-bold text-white"
+                          className="flex-1 flex items-center justify-center gap-1 rounded-xl bg-[#0C831F] py-2 text-xs font-bold text-white"
                         >
                           <CheckCircle2 className="w-4 h-4" /> Complete Delivery
                         </button>
@@ -439,7 +413,7 @@ export function RiderPanel() {
         </div>
       )}
 
-      {tab === 'ledger' && (
+      {section === 'ledger' && (
         <div className="rounded-2xl bg-white p-5 border border-slate-200 space-y-3">
           <div className="flex items-center gap-2 font-extrabold text-navy">
             <Wallet className="w-5 h-5 text-saffron" />
@@ -469,6 +443,6 @@ export function RiderPanel() {
           )}
         </div>
       )}
-    </div>
+    </DashboardLayout>
   );
 }

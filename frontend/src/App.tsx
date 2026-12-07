@@ -77,16 +77,30 @@ function AppShell() {
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50">
-      <Navbar />
-
       <main className="flex-1">
         <Routes>
           {/* Customer Portal & Sign Up / Sign In */}
           <Route path="/" element={<CustomerHomeRoute />} />
-          <Route path="/login" element={<CustomerAuthPage />} />
+          <Route
+            path="/login"
+            element={
+              <>
+                <Navbar />
+                <CustomerAuthPage />
+              </>
+            }
+          />
 
           {/* Delivery Partner Portal & Sign Up / Sign In */}
-          <Route path="/delivery-partner/login" element={<DeliveryPartnerAuthPage />} />
+          <Route
+            path="/delivery-partner/login"
+            element={
+              <>
+                <Navbar />
+                <DeliveryPartnerAuthPage />
+              </>
+            }
+          />
           <Route
             path="/delivery-partner"
             element={
@@ -96,8 +110,16 @@ function AppShell() {
             }
           />
 
-          {/* Store Owner Portal & Sign In */}
-          <Route path="/store-owner/login" element={<StoreOwnerAuthPage />} />
+          {/* Store Owner Portal & Sign In / Sign Up */}
+          <Route
+            path="/store-owner/login"
+            element={
+              <>
+                <Navbar />
+                <StoreOwnerAuthPage />
+              </>
+            }
+          />
           <Route
             path="/store-owner"
             element={
@@ -108,7 +130,15 @@ function AppShell() {
           />
 
           {/* Admin (City Manager) Portal & Sign In */}
-          <Route path="/admin/login" element={<AdminAuthPage />} />
+          <Route
+            path="/admin/login"
+            element={
+              <>
+                <Navbar />
+                <AdminAuthPage />
+              </>
+            }
+          />
           <Route
             path="/admin"
             element={
@@ -119,7 +149,15 @@ function AppShell() {
           />
 
           {/* Super Admin Portal & Sign In */}
-          <Route path="/superadmin/login" element={<SuperAdminAuthPage />} />
+          <Route
+            path="/superadmin/login"
+            element={
+              <>
+                <Navbar />
+                <SuperAdminAuthPage />
+              </>
+            }
+          />
           <Route
             path="/superadmin"
             element={

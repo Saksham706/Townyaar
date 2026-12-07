@@ -15,6 +15,11 @@ import {
   Banknote,
   QrCode,
   ArrowLeft,
+  Zap,
+  X,
+  ChevronRight,
+  LogOut,
+  User as UserIcon,
 } from 'lucide-react';
 import { apiFetch, formatINR } from '../../api/client';
 import { useApp } from '../../context/AppContext';
@@ -27,6 +32,7 @@ export function CustomerPanel() {
     user,
     cities,
     selectedCity,
+    setSelectedCityId,
     platformConfig,
     integrations,
     cartStore,
@@ -34,19 +40,25 @@ export function CustomerPanel() {
     addToCart,
     updateCartQty,
     clearCart,
+    logout,
     socket,
     showToast,
   } = useApp();
   const navigate = useNavigate();
 
-  const [tab, setTab] = useState<'browse' | 'orders'>('browse');
+  const [view, setView] = useState<'shop' | 'orders'>('shop');
+  const [shopTab, setShopTab] = useState<'products' | 'stores'>('products');
+  const [cartOpen, setCartOpen] = useState(false);
+
   const [categories, setCategories] = useState<Category[]>([]);
   const [selectedCategory, setSelectedCategory] = useState<string>('');
   const [search, setSearch] = useState('');
   const [stores, setStores] = useState<Store[]>([]);
+  const [cityProducts, setCityProducts] = useState<StoreProduct[]>([]);
   const [activeStore, setActiveStore] = useState<Store | null>(null);
-  const [products, setProducts] = useState<StoreProduct[]>([]);
+  const [storeProducts, setStoreProducts] = useState<StoreProduct[]>([]);
   const [selectedVariantMap, setSelectedVariantMap] = useState<Record<string, string>>({});
+
   const [addresses, setAddresses] = useState<Address[]>([]);
   const [selectedAddressId, setSelectedAddressId] = useState<string>('');
   const [showNewAddress, setShowNewAddress] = useState(false);
@@ -77,26 +89,50 @@ export function CustomerPanel() {
       .catch(() => setCategories([]));
   }, []);
 
-  const loadStores = useCallback(async () => {
+  const loadMarketplace = useCallback(async () => {
     if (!selectedCity) {
       setStores([]);
+      setCityProducts([]);
       return;
     }
-    const params = new URLSearchParams({ cityId: selectedCity._id });
-    if (selectedCategory) params.set('categoryId', selectedCategory);
-    if (search.trim()) params.set('search', search.trim());
+    const storeParams = new URLSearchParams({ cityId: selectedCity._id });
+    if (selectedCategory) storeParams.set('categoryId', selectedCategory);
+    if (search.trim()) storeParams.set('search', search.trim());
     const activeAddr = addresses.find((a) => a._id === selectedAddressId);
     if (activeAddr) {
-      params.set('lat', String(activeAddr.location.lat));
-      params.set('lng', String(activeAddr.location.lng));
+      storeParams.set('lat', String(activeAddr.location.lat));
+      storeParams.set('lng', String(activeAddr.location.lng));
     }
-    const data = await apiFetch<{ stores: Store[] }>(`/stores?${params.toString()}`);
-    setStores(data.stores);
+
+    const prodParams = new URLSearchParams({
+      cityId: selectedCity._id,
+      availableOnly: 'true',
+    });
+    if (search.trim()) prodParams.set('search', search.trim());
+
+    const [sData, pData] = await Promise.all([
+      apiFetch<{ stores: Store[] }>(`/stores?${storeParams.toString()}`),
+      apiFetch<{ products: StoreProduct[] }>(`/products?${prodParams.toString()}`),
+    ]);
+
+    setStores(sData.stores);
+
+    // Filter products to approved/open stores and selected category
+    const approvedStoreIds = new Set(sData.stores.map((s) => s._id));
+    const filteredProds = pData.products.filter((p) => {
+      const storeObj = typeof p.storeId === 'object' ? p.storeId : null;
+      const storeId = storeObj ? storeObj._id : String(p.storeId);
+      const catId = typeof p.categoryId === 'object' ? p.categoryId._id : String(p.categoryId);
+      const matchesStore = approvedStoreIds.has(storeId) || (!selectedCategory && (!storeObj || storeObj.isApproved !== false));
+      const matchesCat = !selectedCategory || catId === selectedCategory || (storeObj && approvedStoreIds.has(storeId));
+      return matchesStore && matchesCat;
+    });
+    setCityProducts(filteredProds);
   }, [selectedCity, selectedCategory, search, addresses, selectedAddressId]);
 
   useEffect(() => {
-    loadStores().catch(() => {});
-  }, [loadStores]);
+    loadMarketplace().catch(() => {});
+  }, [loadMarketplace]);
 
   const loadAddresses = useCallback(async () => {
     if (!user || !selectedCity) {
@@ -149,12 +185,7 @@ export function CustomerPanel() {
   const openStore = async (store: Store) => {
     setActiveStore(store);
     const data = await apiFetch<{ products: StoreProduct[] }>(`/products?storeId=${store._id}`);
-    setProducts(data.products);
-    const vMap: Record<string, string> = {};
-    data.products.forEach((p) => {
-      if (p.variants.length > 0) vMap[p._id] = p.variants[0]._id;
-    });
-    setSelectedVariantMap(vMap);
+    setStoreProducts(data.products);
   };
 
   const handleSaveAddress = async (e: React.FormEvent) => {
@@ -179,12 +210,13 @@ export function CustomerPanel() {
       setShowNewAddress(false);
       setNewAddrText('');
       setNewAddrLandmark('');
-      showToast('Delivery address saved to MongoDB');
+      showToast('Delivery address saved');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Failed to save address');
     }
   };
 
+  const itemsCount = cartItems.reduce((sum, i) => sum + i.quantity, 0);
   const itemsTotalPaise = cartItems.reduce((sum, i) => sum + i.unitPricePaise * i.quantity, 0);
   const deliveryFeePaise =
     cartItems.length === 0 || !selectedCity
@@ -195,18 +227,21 @@ export function CustomerPanel() {
   const grandTotalPaise = itemsTotalPaise + deliveryFeePaise;
 
   const handlePlaceOrder = async () => {
-    if (!user) return navigate('/login');
+    if (!user) {
+      setCartOpen(false);
+      return navigate('/login');
+    }
     if (!cartStore || cartItems.length === 0) return;
 
     const chosenAddr = addresses.find((a) => a._id === selectedAddressId);
     if (!chosenAddr) {
       setShowNewAddress(true);
-      showToast('Please save a delivery address with map pin first');
+      showToast('Please pin & save a delivery address first');
       return;
     }
 
     if (paymentMethod === 'online' && !integrations?.razorpayConfigured) {
-      showToast('Online payment is not configured on backend yet. Choose COD or Doorstep UPI.');
+      showToast('Online payment is not configured yet. Choose COD or Doorstep UPI.');
       return;
     }
 
@@ -235,8 +270,9 @@ export function CustomerPanel() {
 
       clearCart();
       setCustomNote('');
+      setCartOpen(false);
       setOrders((prev) => [res.order, ...prev]);
-      setTab('orders');
+      setView('orders');
       showToast(`Order ${res.order.orderNumber} placed!`);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Checkout failed');
@@ -272,546 +308,698 @@ export function CustomerPanel() {
     }
   };
 
-  if (cities.length === 0) {
+  const renderProductCard = (prod: StoreProduct, fallbackStore?: Store) => {
+    const storeObj =
+      (typeof prod.storeId === 'object' ? prod.storeId : null) || fallbackStore || null;
+    const chosenVariantId = selectedVariantMap[prod._id] || prod.variants[0]?._id;
+    const variant = prod.variants.find((v) => v._id === chosenVariantId) || prod.variants[0];
+    if (!variant || !storeObj) return null;
+
+    const discountPct =
+      variant.mrpPaise > variant.pricePaise
+        ? Math.round(((variant.mrpPaise - variant.pricePaise) / variant.mrpPaise) * 100)
+        : 0;
+
+    const inCart = cartItems.find(
+      (c) => c.storeProductId === prod._id && c.variantId === variant._id
+    );
+
     return (
-      <div className="mx-auto max-w-2xl px-4 py-14">
-        <div className="rounded-2xl bg-white p-8 text-center border border-slate-200 shadow-xs space-y-3">
-          <MapPin className="w-10 h-10 text-saffron mx-auto" />
-          <h2 className="text-xl font-extrabold text-navy">No Cities Launched Yet</h2>
-          <p className="text-sm text-slate-600">
-            The MongoDB database currently has no active cities. Sign in as Super Admin to create your first city, categories, and stores.
-          </p>
-          <Link
-            to="/superadmin/login"
-            className="inline-block rounded-xl bg-navy px-5 py-2.5 text-xs font-bold text-white"
-          >
-            Super Admin Setup
-          </Link>
+      <div
+        key={prod._id}
+        className={`rounded-2xl bg-white p-3.5 border border-slate-200 hover:border-emerald-500/50 hover:shadow-md transition flex flex-col justify-between gap-2.5 ${
+          !prod.isAvailable || !storeObj.isOpen ? 'opacity-65' : ''
+        }`}
+      >
+        <div>
+          <div className="relative mb-2.5 flex h-28 items-center justify-center rounded-xl bg-slate-50 overflow-hidden">
+            {prod.imageUrl ? (
+              <img src={prod.imageUrl} alt={prod.name} className="h-full w-full object-contain p-2" />
+            ) : (
+              <span className="text-3xl">🛍️</span>
+            )}
+            {discountPct > 0 && (
+              <span className="absolute left-2 top-2 rounded-md bg-blue-600 px-1.5 py-0.5 text-[10px] font-extrabold text-white">
+                {discountPct}% OFF
+              </span>
+            )}
+            <span className="absolute bottom-1.5 left-1.5 inline-flex items-center gap-0.5 rounded-md bg-white/95 px-1.5 py-0.5 text-[10px] font-extrabold text-navy shadow-xs">
+              <Zap className="w-2.5 h-2.5 text-saffron fill-saffron" />
+              {storeObj.avgPrepMinutes || 15} MINS
+            </span>
+          </div>
+
+          <div className="text-[10px] font-bold text-slate-400 truncate">
+            {prod.brand} • {storeObj.name}
+          </div>
+          <h4 className="font-bold text-navy text-xs sm:text-sm line-clamp-2 min-h-9 mt-0.5">
+            {prod.name}
+          </h4>
+        </div>
+
+        <div className="space-y-2">
+          {prod.variants.length > 1 ? (
+            <select
+              value={variant._id}
+              onChange={(e) =>
+                setSelectedVariantMap((m) => ({ ...m, [prod._id]: e.target.value }))
+              }
+              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-semibold text-slate-700 outline-none"
+            >
+              {prod.variants.map((v) => (
+                <option key={v._id} value={v._id}>
+                  {v.label} — {formatINR(v.pricePaise, currency)}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <div className="text-[11px] font-semibold text-slate-500">{variant.label}</div>
+          )}
+
+          <div className="flex items-center justify-between gap-2 pt-1">
+            <div>
+              <div className="text-sm font-black text-navy">
+                {formatINR(variant.pricePaise, currency)}
+              </div>
+              {variant.mrpPaise > variant.pricePaise && (
+                <div className="text-[10px] text-slate-400 line-through">
+                  {formatINR(variant.mrpPaise, currency)}
+                </div>
+              )}
+            </div>
+
+            {!prod.isAvailable || !storeObj.isOpen ? (
+              <span className="text-[11px] font-bold text-slate-400">Closed</span>
+            ) : inCart ? (
+              <div className="flex items-center gap-2 rounded-lg bg-[#0C831F] px-2 py-1.5 text-white shadow-xs">
+                <button
+                  onClick={() => updateCartQty(prod._id, variant._id, -1)}
+                  className="hover:opacity-80"
+                >
+                  <Minus className="w-3.5 h-3.5" />
+                </button>
+                <span className="text-xs font-extrabold min-w-3 text-center">
+                  {inCart.quantity}
+                </span>
+                <button
+                  onClick={() => updateCartQty(prod._id, variant._id, 1)}
+                  className="hover:opacity-80"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            ) : (
+              <button
+                onClick={() =>
+                  addToCart(storeObj, {
+                    storeProductId: prod._id,
+                    variantId: variant._id,
+                    name: prod.name,
+                    variantLabel: variant.label,
+                    unitPricePaise: variant.pricePaise,
+                    imageUrl: prod.imageUrl,
+                  })
+                }
+                className="rounded-lg border border-[#0C831F] bg-emerald-50/50 px-4 py-1.5 text-xs font-extrabold text-[#0C831F] hover:bg-[#0C831F] hover:text-white transition"
+              >
+                ADD
+              </button>
+            )}
+          </div>
         </div>
       </div>
     );
-  }
+  };
 
   return (
-    <div className="mx-auto max-w-7xl px-4 py-6">
-      {/* Top Customer Sub-Nav */}
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-extrabold text-navy">
-            {selectedCity ? `Explore ${selectedCity.name}` : 'Local Marketplace'}
-          </h1>
-          <p className="text-sm text-slate-500">
-            Order from local businesses • Delivered by {platformConfig?.brandName || 'TownYaar'} riders
-          </p>
-        </div>
+    <div className="min-h-screen bg-slate-50 flex flex-col">
+      {/* Blinkit-Style Sticky Header */}
+      <header className="sticky top-0 z-40 border-b border-slate-200 bg-white shadow-2xs">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3">
+          <div className="flex items-center gap-4">
+            <button
+              onClick={() => {
+                setView('shop');
+                setActiveStore(null);
+              }}
+              className="flex items-center gap-2 text-left"
+            >
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-400 text-navy font-black text-base shadow-xs">
+                TY
+              </div>
+              <div className="hidden sm:block">
+                <div className="text-lg font-black tracking-tight leading-none text-navy">
+                  {platformConfig?.brandName || 'TownYaar'}
+                </div>
+                <div className="text-[10px] font-bold text-[#0C831F] flex items-center gap-1 mt-0.5">
+                  <Zap className="w-3 h-3 fill-[#0C831F]" /> Delivery in minutes
+                </div>
+              </div>
+            </button>
 
-        <div className="flex items-center gap-2 rounded-xl bg-white p-1 border border-slate-200 shadow-xs">
-          <button
-            onClick={() => setTab('browse')}
-            className={`rounded-lg px-4 py-1.5 text-xs font-bold transition ${
-              tab === 'browse' ? 'bg-navy text-white' : 'text-slate-600 hover:bg-slate-100'
-            }`}
-          >
-            Browse Stores
-          </button>
-          <button
-            onClick={() => setTab('orders')}
-            className={`rounded-lg px-4 py-1.5 text-xs font-bold transition ${
-              tab === 'orders' ? 'bg-navy text-white' : 'text-slate-600 hover:bg-slate-100'
-            }`}
-          >
-            My Orders ({orders.length})
-          </button>
-        </div>
-      </div>
-
-      {tab === 'orders' ? (
-        <div className="space-y-4">
-          {!user ? (
-            <div className="rounded-2xl bg-white p-8 text-center border border-slate-200">
-              <p className="text-sm text-slate-600 mb-3">
-                Sign in with your mobile number to view your orders.
-              </p>
-              <Link
-                to="/login"
-                className="inline-block rounded-xl bg-saffron px-5 py-2 text-sm font-bold text-white"
-              >
-                Login with OTP
-              </Link>
-            </div>
-          ) : orders.length === 0 ? (
-            <div className="rounded-2xl bg-white p-8 text-center border border-slate-200">
-              <Package className="w-10 h-10 text-slate-300 mx-auto mb-2" />
-              <p className="font-semibold text-slate-700">No orders yet</p>
-              <button
-                onClick={() => setTab('browse')}
-                className="mt-3 rounded-xl bg-navy px-4 py-2 text-xs font-bold text-white"
-              >
-                Start Shopping
-              </button>
-            </div>
-          ) : (
-            orders.map((order) => {
-              const storeObj = typeof order.storeId === 'object' ? order.storeId : null;
-              const riderObj =
-                order.deliveryPartnerId && typeof order.deliveryPartnerId === 'object'
-                  ? order.deliveryPartnerId
-                  : null;
-              return (
-                <div
-                  key={order._id}
-                  className="rounded-2xl bg-white p-5 border border-slate-200 shadow-xs space-y-4"
+            {cities.length > 0 && (
+              <div className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
+                <MapPin className="w-4 h-4 text-saffron shrink-0" />
+                <select
+                  value={selectedCity?._id || ''}
+                  onChange={(e) => setSelectedCityId(e.target.value)}
+                  className="bg-transparent text-xs font-extrabold text-navy outline-none cursor-pointer"
                 >
-                  <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-3">
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className="font-extrabold text-navy">{order.orderNumber}</span>
-                        <StatusBadge status={order.status} />
-                        <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-semibold uppercase text-slate-600">
-                          {order.paymentMethod.replace(/_/g, ' ')} • {order.paymentStatus.replace(/_/g, ' ')}
-                        </span>
-                      </div>
-                      <p className="text-xs text-slate-500 mt-1">
-                        {storeObj?.name} • {new Date(order.createdAt).toLocaleString()}
-                      </p>
-                    </div>
-                    <div className="text-right">
-                      <div className="text-lg font-extrabold text-navy">
-                        {formatINR(order.pricing.grandTotalPaise, currency)}
-                      </div>
-                      <div className="text-[11px] text-slate-500">
-                        Items {formatINR(order.pricing.itemsTotalPaise, currency)} + Delivery{' '}
-                        {formatINR(order.pricing.deliveryFeePaise, currency)}
-                      </div>
-                    </div>
-                  </div>
-
-                  {!['DELIVERED', 'CANCELLED', 'REJECTED'].includes(order.status) && (
-                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-orange-50 border border-orange-200 px-4 py-3">
-                      <div>
-                        <p className="text-xs font-bold text-saffron uppercase">
-                          Share Delivery OTP with Rider
-                        </p>
-                        <p className="text-xs text-slate-600">
-                          {riderObj
-                            ? `Rider assigned: ${riderObj.name} (+91 ${riderObj.phone})`
-                            : 'Waiting for delivery partner assignment'}
-                        </p>
-                      </div>
-                      <div className="rounded-xl bg-white px-4 py-1.5 border border-orange-300 text-xl font-black tracking-widest text-navy">
-                        {order.deliveryOtp}
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="grid gap-3 md:grid-cols-2">
-                    <div className="space-y-1.5">
-                      <p className="text-xs font-bold text-slate-500 uppercase">Items</p>
-                      {order.items.map((item, idx) => (
-                        <div key={idx} className="flex justify-between text-xs text-slate-700">
-                          <span>
-                            {item.quantity}x {item.name} ({item.variantLabel})
-                          </span>
-                          <span className="font-semibold">
-                            {formatINR(item.lineTotalPaise, currency)}
-                          </span>
-                        </div>
-                      ))}
-                      {order.customNote && (
-                        <p className="text-xs italic text-slate-500 pt-1">Note: {order.customNote}</p>
-                      )}
-                    </div>
-
-                    <div className="space-y-1.5">
-                      <p className="text-xs font-bold text-slate-500 uppercase">Delivery Address</p>
-                      <p className="text-xs text-slate-700">
-                        <span className="font-semibold">{order.deliveryAddress.label}:</span>{' '}
-                        {order.deliveryAddress.fullAddress}
-                      </p>
-                      {order.deliveryAddress.landmark && (
-                        <p className="text-xs text-slate-500">
-                          Landmark: {order.deliveryAddress.landmark} ({order.deliveryAddress.distanceKm} km)
-                        </p>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
-                    {!['OUT_FOR_DELIVERY', 'DELIVERED', 'CANCELLED', 'REJECTED'].includes(order.status) && (
-                      <button
-                        onClick={() => handleCancelOrder(order._id)}
-                        className="rounded-lg border border-rose-200 px-3 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-50"
-                      >
-                        Cancel Order
-                      </button>
-                    )}
-
-                    {order.status === 'DELIVERED' && !order.review?.rating && (
-                      <div className="flex flex-wrap items-center gap-2 w-full">
-                        <select
-                          value={reviewDraft[order._id]?.rating ?? 5}
-                          onChange={(e) =>
-                            setReviewDraft((p) => ({
-                              ...p,
-                              [order._id]: {
-                                rating: Number(e.target.value),
-                                comment: p[order._id]?.comment || '',
-                              },
-                            }))
-                          }
-                          className="rounded-lg border border-slate-200 px-2 py-1.5 text-xs font-semibold"
-                        >
-                          {[5, 4, 3, 2, 1].map((r) => (
-                            <option key={r} value={r}>
-                              {r} ★
-                            </option>
-                          ))}
-                        </select>
-                        <input
-                          type="text"
-                          placeholder="Leave a quick review..."
-                          value={reviewDraft[order._id]?.comment ?? ''}
-                          onChange={(e) =>
-                            setReviewDraft((p) => ({
-                              ...p,
-                              [order._id]: {
-                                rating: p[order._id]?.rating ?? 5,
-                                comment: e.target.value,
-                              },
-                            }))
-                          }
-                          className="flex-1 rounded-lg border border-slate-200 px-3 py-1.5 text-xs outline-none"
-                        />
-                        <button
-                          onClick={() => handleSubmitReview(order._id)}
-                          className="rounded-lg bg-forest px-3 py-1.5 text-xs font-bold text-white"
-                        >
-                          Submit Review
-                        </button>
-                      </div>
-                    )}
-
-                    {order.review?.rating && (
-                      <div className="flex items-center gap-1.5 text-xs text-emerald-700 font-semibold">
-                        <CheckCircle2 className="w-4 h-4" />
-                        Rated {order.review.rating}/5 {order.review.comment ? `— "${order.review.comment}"` : ''}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              );
-            })
-          )}
-        </div>
-      ) : (
-        <div className="grid gap-6 lg:grid-cols-12">
-          {/* Left Column */}
-          <div className="lg:col-span-8 space-y-5">
-            {!activeStore ? (
-              <>
-                <div className="relative">
-                  <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
-                  <input
-                    type="text"
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                    placeholder={`Search stores in ${selectedCity?.name || 'your town'}...`}
-                    className="w-full rounded-xl border border-slate-200 bg-white pl-10 pr-4 py-2.5 text-sm outline-none focus:border-saffron"
-                  />
-                </div>
-
-                <div className="flex gap-2 overflow-x-auto pb-1">
-                  <button
-                    onClick={() => setSelectedCategory('')}
-                    className={`whitespace-nowrap rounded-xl px-3.5 py-2 text-xs font-bold border transition ${
-                      selectedCategory === ''
-                        ? 'bg-navy text-white border-navy'
-                        : 'bg-white text-slate-700 border-slate-200 hover:border-saffron'
-                    }`}
-                  >
-                    All Stores
-                  </button>
-                  {categories.map((c) => (
-                    <button
-                      key={c._id}
-                      onClick={() => setSelectedCategory(c._id)}
-                      className={`whitespace-nowrap rounded-xl px-3.5 py-2 text-xs font-bold border transition ${
-                        selectedCategory === c._id
-                          ? 'bg-navy text-white border-navy'
-                          : 'bg-white text-slate-700 border-slate-200 hover:border-saffron'
-                      }`}
-                    >
-                      {c.icon} {c.name}
-                    </button>
+                  {cities.map((c) => (
+                    <option key={c._id} value={c._id}>
+                      {c.name}, {c.state}
+                    </option>
                   ))}
-                </div>
-
-                <div className="grid gap-4 sm:grid-cols-2">
-                  {stores.length === 0 ? (
-                    <div className="sm:col-span-2 rounded-2xl bg-white p-8 text-center border border-slate-200 text-sm text-slate-500">
-                      No approved stores found in {selectedCity?.name} for this filter.
-                    </div>
-                  ) : (
-                    stores.map((store) => {
-                      const cat = typeof store.categoryId === 'object' ? store.categoryId : null;
-                      return (
-                        <button
-                          key={store._id}
-                          onClick={() => openStore(store)}
-                          className="text-left rounded-2xl bg-white p-4 border border-slate-200 shadow-xs hover:border-saffron hover:shadow-md transition flex flex-col justify-between gap-3"
-                        >
-                          <div className="space-y-2">
-                            {store.imageUrl && (
-                              <img
-                                src={store.imageUrl}
-                                alt={store.name}
-                                className="h-32 w-full rounded-xl object-cover"
-                              />
-                            )}
-                            <div className="flex items-start justify-between gap-2">
-                              <div>
-                                {cat && (
-                                  <span className="inline-flex items-center gap-1 rounded-lg bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600 mb-1.5">
-                                    {cat.icon} {cat.name}
-                                  </span>
-                                )}
-                                <h3 className="font-extrabold text-navy text-base">{store.name}</h3>
-                              </div>
-                              <span
-                                className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
-                                  store.isOpen
-                                    ? 'bg-emerald-100 text-emerald-700'
-                                    : 'bg-rose-100 text-rose-700'
-                                }`}
-                              >
-                                {store.isOpen ? 'OPEN' : 'CLOSED'}
-                              </span>
-                            </div>
-                            <p className="text-xs text-slate-500 line-clamp-2">
-                              {store.description}
-                            </p>
-                          </div>
-
-                          <div className="flex items-center justify-between pt-2 border-t border-slate-100 text-xs text-slate-600">
-                            <span className="flex items-center gap-1 font-semibold text-amber-600">
-                              <Star className="w-3.5 h-3.5 fill-amber-500 text-amber-500" />
-                              {store.ratingAvg} ({store.ratingCount})
-                            </span>
-                            <span className="flex items-center gap-1">
-                              <Clock className="w-3.5 h-3.5 text-slate-400" />
-                              ~{store.avgPrepMinutes} min prep
-                            </span>
-                            <span className="flex items-center gap-1">
-                              <MapPin className="w-3.5 h-3.5 text-saffron" />
-                              {store.distanceKm !== null && store.distanceKm !== undefined
-                                ? `${store.distanceKm} km`
-                                : `${store.deliveryRadiusKm} km radius`}
-                            </span>
-                          </div>
-                        </button>
-                      );
-                    })
-                  )}
-                </div>
-              </>
-            ) : (
-              <div className="space-y-4">
-                <div className="rounded-2xl bg-white p-4 border border-slate-200 flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-3">
-                    <button
-                      onClick={() => setActiveStore(null)}
-                      className="rounded-xl border border-slate-200 p-2 hover:bg-slate-100"
-                    >
-                      <ArrowLeft className="w-4 h-4 text-navy" />
-                    </button>
-                    <div>
-                      <h2 className="text-lg font-extrabold text-navy">{activeStore.name}</h2>
-                      <p className="text-xs text-slate-500">{activeStore.address}</p>
-                    </div>
-                  </div>
-                  <div className="text-right text-xs">
-                    <span className="font-bold text-amber-600">★ {activeStore.ratingAvg}</span>
-                    <div className="text-slate-500">Prep ~{activeStore.avgPrepMinutes} min</div>
-                  </div>
-                </div>
-
-                {products.length === 0 ? (
-                  <div className="rounded-2xl bg-white p-8 text-center border border-slate-200 text-sm text-slate-500">
-                    This store has not added products yet.
-                  </div>
-                ) : (
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    {products.map((prod) => {
-                      const chosenVariantId =
-                        selectedVariantMap[prod._id] || prod.variants[0]?._id;
-                      const variant =
-                        prod.variants.find((v) => v._id === chosenVariantId) || prod.variants[0];
-                      if (!variant) return null;
-
-                      const inCart = cartItems.find(
-                        (c) => c.storeProductId === prod._id && c.variantId === variant._id
-                      );
-
-                      return (
-                        <div
-                          key={prod._id}
-                          className={`rounded-2xl bg-white p-4 border border-slate-200 flex flex-col justify-between gap-3 ${
-                            !prod.isAvailable ? 'opacity-60' : ''
-                          }`}
-                        >
-                          <div className="flex gap-3">
-                            {prod.imageUrl && (
-                              <img
-                                src={prod.imageUrl}
-                                alt={prod.name}
-                                className="h-16 w-16 rounded-xl object-cover shrink-0 border border-slate-100"
-                              />
-                            )}
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-start justify-between gap-2">
-                                <div>
-                                  <span className="text-[11px] font-semibold text-slate-400 uppercase">
-                                    {prod.brand}
-                                  </span>
-                                  <h4 className="font-bold text-navy text-sm">{prod.name}</h4>
-                                </div>
-                                {!prod.isAvailable && (
-                                  <span className="rounded-md bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-700">
-                                    OUT OF STOCK
-                                  </span>
-                                )}
-                              </div>
-                              {prod.description && (
-                                <p className="text-xs text-slate-500 mt-1">{prod.description}</p>
-                              )}
-                            </div>
-                          </div>
-
-                          <div className="space-y-2.5">
-                            {prod.variants.length > 1 ? (
-                              <select
-                                value={variant._id}
-                                onChange={(e) =>
-                                  setSelectedVariantMap((m) => ({
-                                    ...m,
-                                    [prod._id]: e.target.value,
-                                  }))
-                                }
-                                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700"
-                              >
-                                {prod.variants.map((v) => (
-                                  <option key={v._id} value={v._id}>
-                                    {v.label} — {formatINR(v.pricePaise, currency)}
-                                  </option>
-                                ))}
-                              </select>
-                            ) : (
-                              <div className="text-xs font-medium text-slate-500">{variant.label}</div>
-                            )}
-
-                            <div className="flex items-center justify-between">
-                              <div>
-                                <span className="text-base font-extrabold text-navy">
-                                  {formatINR(variant.pricePaise, currency)}
-                                </span>
-                                {variant.mrpPaise > variant.pricePaise && (
-                                  <span className="ml-1.5 text-xs text-slate-400 line-through">
-                                    {formatINR(variant.mrpPaise, currency)}
-                                  </span>
-                                )}
-                              </div>
-
-                              {!prod.isAvailable || !activeStore.isOpen ? (
-                                <span className="text-xs font-semibold text-slate-400">
-                                  Unavailable
-                                </span>
-                              ) : inCart ? (
-                                <div className="flex items-center gap-2 rounded-xl bg-navy px-2 py-1 text-white">
-                                  <button
-                                    onClick={() => updateCartQty(prod._id, variant._id, -1)}
-                                    className="p-1 hover:text-saffron"
-                                  >
-                                    <Minus className="w-3.5 h-3.5" />
-                                  </button>
-                                  <span className="text-xs font-bold min-w-4 text-center">
-                                    {inCart.quantity}
-                                  </span>
-                                  <button
-                                    onClick={() => updateCartQty(prod._id, variant._id, 1)}
-                                    className="p-1 hover:text-saffron"
-                                  >
-                                    <Plus className="w-3.5 h-3.5" />
-                                  </button>
-                                </div>
-                              ) : (
-                                <button
-                                  onClick={() =>
-                                    addToCart(activeStore, {
-                                      storeProductId: prod._id,
-                                      variantId: variant._id,
-                                      name: prod.name,
-                                      variantLabel: variant.label,
-                                      unitPricePaise: variant.pricePaise,
-                                      imageUrl: prod.imageUrl,
-                                    })
-                                  }
-                                  className="rounded-xl bg-saffron px-3.5 py-1.5 text-xs font-bold text-white hover:opacity-95"
-                                >
-                                  + Add
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
+                </select>
               </div>
             )}
           </div>
 
-          {/* Right Column: Cart */}
-          <div className="lg:col-span-4 space-y-4">
-            <div className="rounded-2xl bg-white p-5 border border-slate-200 shadow-xs space-y-4 sticky top-20">
-              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-                <div className="flex items-center gap-2">
-                  <ShoppingCart className="w-5 h-5 text-saffron" />
-                  <h3 className="font-extrabold text-navy">Your Cart</h3>
+          {/* Search Bar */}
+          <div className="order-3 w-full md:order-2 md:flex-1 md:max-w-xl relative">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setView('shop');
+              }}
+              placeholder={`Search milk, snacks, groceries or stores in ${selectedCity?.name || 'town'}...`}
+              className="w-full rounded-xl border border-slate-200 bg-slate-100/80 pl-10 pr-4 py-2.5 text-xs sm:text-sm outline-none focus:bg-white focus:border-[#0C831F] transition"
+            />
+          </div>
+
+          {/* Account + Orders + Green Cart Pill */}
+          <div className="order-2 md:order-3 flex items-center gap-2">
+            {user ? (
+              <div className="flex items-center gap-1.5">
+                <button
+                  onClick={() => setView(view === 'orders' ? 'shop' : 'orders')}
+                  className={`rounded-xl px-3 py-2 text-xs font-bold border transition ${
+                    view === 'orders'
+                      ? 'bg-navy text-white border-navy'
+                      : 'bg-white text-navy border-slate-200 hover:bg-slate-50'
+                  }`}
+                >
+                  Orders ({orders.length})
+                </button>
+                <div className="hidden lg:flex items-center gap-1 text-xs font-semibold text-slate-700 px-2">
+                  <UserIcon className="w-3.5 h-3.5 text-slate-400" />
+                  <span>{user.name.split(' ')[0]}</span>
                 </div>
+                <button
+                  onClick={() => {
+                    logout();
+                    navigate('/login');
+                  }}
+                  title="Logout"
+                  className="rounded-xl border border-slate-200 p-2 text-slate-500 hover:bg-rose-50 hover:text-rose-600"
+                >
+                  <LogOut className="w-4 h-4" />
+                </button>
+              </div>
+            ) : (
+              <div className="flex items-center gap-1.5">
+                <Link
+                  to="/store-owner/login"
+                  className="hidden xl:inline-block rounded-xl px-2.5 py-2 text-xs font-semibold text-slate-600 hover:text-navy"
+                >
+                  Sell on TownYaar
+                </Link>
+                <Link
+                  to="/delivery-partner/login"
+                  className="hidden xl:inline-block rounded-xl px-2.5 py-2 text-xs font-semibold text-slate-600 hover:text-navy"
+                >
+                  Deliver
+                </Link>
+                <Link
+                  to="/login"
+                  className="rounded-xl px-3.5 py-2 text-xs font-extrabold text-navy hover:bg-slate-100"
+                >
+                  Login
+                </Link>
+              </div>
+            )}
+
+            <button
+              onClick={() => setCartOpen(true)}
+              className="flex items-center gap-2 rounded-xl bg-[#0C831F] px-3.5 py-2 text-white shadow-sm hover:opacity-95 transition"
+            >
+              <ShoppingCart className="w-4 h-4" />
+              {itemsCount > 0 ? (
+                <div className="text-left leading-tight">
+                  <div className="text-[11px] font-extrabold">{itemsCount} items</div>
+                  <div className="text-xs font-black">{formatINR(grandTotalPaise, currency)}</div>
+                </div>
+              ) : (
+                <span className="text-xs font-extrabold">My Cart</span>
+              )}
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Main Content */}
+      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 space-y-6">
+        {cities.length === 0 ? (
+          <div className="mx-auto max-w-xl rounded-2xl bg-white p-8 text-center border border-slate-200 shadow-xs space-y-3">
+            <MapPin className="w-10 h-10 text-saffron mx-auto" />
+            <h2 className="text-xl font-extrabold text-navy">No Cities Launched Yet</h2>
+            <p className="text-sm text-slate-600">
+              Sign in as Super Admin to create your first city, categories, Master Catalog SKUs, and stores in MongoDB.
+            </p>
+            <Link
+              to="/superadmin/login"
+              className="inline-block rounded-xl bg-navy px-5 py-2.5 text-xs font-bold text-white"
+            >
+              Open Super Admin Portal
+            </Link>
+          </div>
+        ) : view === 'orders' ? (
+          <div className="space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-xl font-extrabold text-navy">My Orders</h2>
+              <button
+                onClick={() => setView('shop')}
+                className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-bold text-navy"
+              >
+                ← Back to Shopping
+              </button>
+            </div>
+
+            {orders.length === 0 ? (
+              <div className="rounded-2xl bg-white p-8 text-center border border-slate-200">
+                <Package className="w-10 h-10 text-slate-300 mx-auto mb-2" />
+                <p className="font-semibold text-slate-700">No orders placed yet</p>
+              </div>
+            ) : (
+              orders.map((order) => {
+                const storeObj = typeof order.storeId === 'object' ? order.storeId : null;
+                const riderObj =
+                  order.deliveryPartnerId && typeof order.deliveryPartnerId === 'object'
+                    ? order.deliveryPartnerId
+                    : null;
+                return (
+                  <div
+                    key={order._id}
+                    className="rounded-2xl bg-white p-5 border border-slate-200 shadow-xs space-y-4"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-3">
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="font-extrabold text-navy">{order.orderNumber}</span>
+                          <StatusBadge status={order.status} />
+                        </div>
+                        <p className="text-xs text-slate-500 mt-1">
+                          {storeObj?.name} • {new Date(order.createdAt).toLocaleString()}
+                        </p>
+                      </div>
+                      <div className="text-right">
+                        <div className="text-lg font-extrabold text-navy">
+                          {formatINR(order.pricing.grandTotalPaise, currency)}
+                        </div>
+                        <div className="text-[11px] uppercase text-slate-500">
+                          {order.paymentMethod.replace(/_/g, ' ')} •{' '}
+                          {order.paymentStatus.replace(/_/g, ' ')}
+                        </div>
+                      </div>
+                    </div>
+
+                    {!['DELIVERED', 'CANCELLED', 'REJECTED'].includes(order.status) && (
+                      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-3">
+                        <div>
+                          <p className="text-xs font-bold text-[#0C831F] uppercase">
+                            Share Delivery OTP with Rider
+                          </p>
+                          <p className="text-xs text-slate-600">
+                            {riderObj
+                              ? `Rider: ${riderObj.name} (+91 ${riderObj.phone})`
+                              : 'Assigning nearest delivery partner'}
+                          </p>
+                        </div>
+                        <div className="rounded-xl bg-white px-4 py-1.5 border border-emerald-300 text-xl font-black tracking-widest text-navy">
+                          {order.deliveryOtp}
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="grid gap-3 md:grid-cols-2 text-xs">
+                      <div className="space-y-1">
+                        {order.items.map((item, idx) => (
+                          <div key={idx} className="flex justify-between">
+                            <span>
+                              {item.quantity}x {item.name} ({item.variantLabel})
+                            </span>
+                            <span className="font-semibold">
+                              {formatINR(item.lineTotalPaise, currency)}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                      <div className="text-slate-600">
+                        <span className="font-bold text-navy">{order.deliveryAddress.label}:</span>{' '}
+                        {order.deliveryAddress.fullAddress}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                      {!['OUT_FOR_DELIVERY', 'DELIVERED', 'CANCELLED', 'REJECTED'].includes(
+                        order.status
+                      ) && (
+                        <button
+                          onClick={() => handleCancelOrder(order._id)}
+                          className="rounded-lg border border-rose-200 px-3 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-50"
+                        >
+                          Cancel Order
+                        </button>
+                      )}
+
+                      {order.status === 'DELIVERED' && !order.review?.rating && (
+                        <div className="flex flex-wrap items-center gap-2 w-full">
+                          <select
+                            value={reviewDraft[order._id]?.rating ?? 5}
+                            onChange={(e) =>
+                              setReviewDraft((p) => ({
+                                ...p,
+                                [order._id]: {
+                                  rating: Number(e.target.value),
+                                  comment: p[order._id]?.comment || '',
+                                },
+                              }))
+                            }
+                            className="rounded-lg border border-slate-200 px-2 py-1.5 text-xs font-semibold"
+                          >
+                            {[5, 4, 3, 2, 1].map((r) => (
+                              <option key={r} value={r}>
+                                {r} ★
+                              </option>
+                            ))}
+                          </select>
+                          <input
+                            type="text"
+                            placeholder="Rate your delivery experience..."
+                            value={reviewDraft[order._id]?.comment ?? ''}
+                            onChange={(e) =>
+                              setReviewDraft((p) => ({
+                                ...p,
+                                [order._id]: {
+                                  rating: p[order._id]?.rating ?? 5,
+                                  comment: e.target.value,
+                                },
+                              }))
+                            }
+                            className="flex-1 rounded-lg border border-slate-200 px-3 py-1.5 text-xs outline-none"
+                          />
+                          <button
+                            onClick={() => handleSubmitReview(order._id)}
+                            className="rounded-lg bg-[#0C831F] px-3 py-1.5 text-xs font-bold text-white"
+                          >
+                            Submit Review
+                          </button>
+                        </div>
+                      )}
+
+                      {order.review?.rating && (
+                        <div className="flex items-center gap-1.5 text-xs text-emerald-700 font-semibold">
+                          <CheckCircle2 className="w-4 h-4" />
+                          Rated {order.review.rating}/5{' '}
+                          {order.review.comment ? `— "${order.review.comment}"` : ''}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        ) : activeStore ? (
+          /* Single Store Shelf */
+          <div className="space-y-4">
+            <div className="rounded-2xl bg-white p-4 border border-slate-200 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <button
+                  onClick={() => setActiveStore(null)}
+                  className="rounded-xl border border-slate-200 p-2 hover:bg-slate-100"
+                >
+                  <ArrowLeft className="w-4 h-4 text-navy" />
+                </button>
+                <div>
+                  <h2 className="text-lg font-extrabold text-navy">{activeStore.name}</h2>
+                  <p className="text-xs text-slate-500">{activeStore.address}</p>
+                </div>
+              </div>
+              <div className="text-right text-xs">
+                <span className="font-bold text-amber-600">★ {activeStore.ratingAvg}</span>
+                <div className="text-slate-500">Prep ~{activeStore.avgPrepMinutes} min</div>
+              </div>
+            </div>
+
+            {storeProducts.length === 0 ? (
+              <div className="rounded-2xl bg-white p-8 text-center border border-slate-200 text-sm text-slate-500">
+                No products listed in this store yet.
+              </div>
+            ) : (
+              <div className="grid gap-3 grid-cols-2 sm:grid-cols-3 lg:grid-cols-5">
+                {storeProducts.map((p) => renderProductCard(p, activeStore))}
+              </div>
+            )}
+          </div>
+        ) : (
+          /* Blinkit Home View */
+          <>
+            {/* Dynamic Hero Banner */}
+            <div className="rounded-3xl bg-gradient-to-r from-[#0C831F] via-emerald-700 to-navy p-6 sm:p-8 text-white shadow-md flex flex-wrap items-center justify-between gap-4">
+              <div className="space-y-2 max-w-xl">
+                <span className="inline-flex items-center gap-1 rounded-full bg-white/15 px-3 py-1 text-[11px] font-bold">
+                  <Zap className="w-3.5 h-3.5 text-amber-300 fill-amber-300" />
+                  Live in {selectedCity?.name}, {selectedCity?.state}
+                </span>
+                <h1 className="text-2xl sm:text-3xl font-black tracking-tight">
+                  Groceries, fresh food &amp; daily essentials delivered fast.
+                </h1>
+                <p className="text-xs sm:text-sm text-emerald-100">
+                  Free delivery on orders above{' '}
+                  <strong>
+                    {formatINR(selectedCity?.freeDeliveryAbovePaise || 0, currency)}
+                  </strong>{' '}
+                  • Otherwise flat{' '}
+                  <strong>
+                    {formatINR(selectedCity?.defaultDeliveryFeePaise || 0, currency)}
+                  </strong>
+                </p>
+              </div>
+              <button
+                onClick={() => setShopTab(shopTab === 'products' ? 'stores' : 'products')}
+                className="rounded-2xl bg-amber-400 px-5 py-3 text-xs font-black text-navy shadow-sm hover:bg-amber-300 transition flex items-center gap-1"
+              >
+                <span>
+                  {shopTab === 'products' ? 'Browse Local Stores' : 'Shop Instant Products'}
+                </span>
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Blinkit Category Tiles */}
+            <div className="flex gap-3 overflow-x-auto pb-2">
+              <button
+                onClick={() => setSelectedCategory('')}
+                className={`shrink-0 w-24 rounded-2xl p-3 border text-center transition ${
+                  selectedCategory === ''
+                    ? 'bg-emerald-50 border-[#0C831F] shadow-xs'
+                    : 'bg-white border-slate-200 hover:border-emerald-300'
+                }`}
+              >
+                <div className="text-2xl mb-1">✨</div>
+                <div className="text-[11px] font-bold text-navy truncate">All Items</div>
+              </button>
+              {categories.map((c) => (
+                <button
+                  key={c._id}
+                  onClick={() => setSelectedCategory(c._id)}
+                  className={`shrink-0 w-28 rounded-2xl p-3 border text-center transition ${
+                    selectedCategory === c._id
+                      ? 'bg-emerald-50 border-[#0C831F] shadow-xs'
+                      : 'bg-white border-slate-200 hover:border-emerald-300'
+                  }`}
+                >
+                  <div className="text-2xl mb-1">{c.icon}</div>
+                  <div className="text-[11px] font-bold text-navy truncate">{c.name}</div>
+                </button>
+              ))}
+            </div>
+
+            {/* Products vs Stores Toggle Tabs */}
+            <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+              <div className="flex gap-2">
+                <button
+                  onClick={() => setShopTab('products')}
+                  className={`rounded-xl px-4 py-2 text-xs font-extrabold transition ${
+                    shopTab === 'products'
+                      ? 'bg-navy text-white'
+                      : 'bg-white text-slate-600 border border-slate-200'
+                  }`}
+                >
+                  Instant Products ({cityProducts.length})
+                </button>
+                <button
+                  onClick={() => setShopTab('stores')}
+                  className={`rounded-xl px-4 py-2 text-xs font-extrabold transition ${
+                    shopTab === 'stores'
+                      ? 'bg-navy text-white'
+                      : 'bg-white text-slate-600 border border-slate-200'
+                  }`}
+                >
+                  Stores in {selectedCity?.name} ({stores.length})
+                </button>
+              </div>
+            </div>
+
+            {shopTab === 'products' ? (
+              cityProducts.length === 0 ? (
+                <div className="rounded-2xl bg-white p-10 text-center border border-slate-200 text-sm text-slate-500">
+                  No products available in {selectedCity?.name} yet. Store Owners can link Master Catalog SKUs to appear here!
+                </div>
+              ) : (
+                <div className="grid gap-3 grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+                  {cityProducts.map((p) => renderProductCard(p))}
+                </div>
+              )
+            ) : stores.length === 0 ? (
+              <div className="rounded-2xl bg-white p-10 text-center border border-slate-200 text-sm text-slate-500">
+                No approved stores found in {selectedCity?.name}.
+              </div>
+            ) : (
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                {stores.map((store) => {
+                  const cat = typeof store.categoryId === 'object' ? store.categoryId : null;
+                  return (
+                    <button
+                      key={store._id}
+                      onClick={() => openStore(store)}
+                      className="text-left rounded-2xl bg-white p-4 border border-slate-200 shadow-xs hover:border-[#0C831F] hover:shadow-md transition flex flex-col justify-between gap-3"
+                    >
+                      <div className="space-y-2">
+                        {store.imageUrl && (
+                          <img
+                            src={store.imageUrl}
+                            alt={store.name}
+                            className="h-32 w-full rounded-xl object-cover"
+                          />
+                        )}
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            {cat && (
+                              <span className="inline-flex items-center gap-1 rounded-lg bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600 mb-1">
+                                {cat.icon} {cat.name}
+                              </span>
+                            )}
+                            <h3 className="font-extrabold text-navy text-base">{store.name}</h3>
+                          </div>
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                              store.isOpen
+                                ? 'bg-emerald-100 text-emerald-700'
+                                : 'bg-rose-100 text-rose-700'
+                            }`}
+                          >
+                            {store.isOpen ? 'OPEN' : 'CLOSED'}
+                          </span>
+                        </div>
+                        <p className="text-xs text-slate-500 line-clamp-2">{store.description}</p>
+                      </div>
+
+                      <div className="flex items-center justify-between pt-2 border-t border-slate-100 text-xs text-slate-600">
+                        <span className="flex items-center gap-1 font-semibold text-amber-600">
+                          <Star className="w-3.5 h-3.5 fill-amber-500 text-amber-500" />
+                          {store.ratingAvg} ({store.ratingCount})
+                        </span>
+                        <span className="flex items-center gap-1">
+                          <Clock className="w-3.5 h-3.5 text-slate-400" />~{store.avgPrepMinutes} min
+                        </span>
+                        <span className="flex items-center gap-1">
+                          <MapPin className="w-3.5 h-3.5 text-saffron" />
+                          {store.distanceKm !== null && store.distanceKm !== undefined
+                            ? `${store.distanceKm} km`
+                            : `${store.deliveryRadiusKm} km`}
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </>
+        )}
+      </main>
+
+      {/* Blinkit Slide-Over Cart & Checkout Drawer */}
+      {cartOpen && (
+        <div className="fixed inset-0 z-50 flex justify-end">
+          <div
+            className="flex-1 bg-slate-900/50 backdrop-blur-xs"
+            onClick={() => setCartOpen(false)}
+          />
+          <div className="w-full max-w-md bg-white h-full flex flex-col shadow-2xl">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200">
+              <div className="flex items-center gap-2">
+                <ShoppingCart className="w-5 h-5 text-[#0C831F]" />
+                <h3 className="font-extrabold text-navy">My Cart ({itemsCount})</h3>
+              </div>
+              <div className="flex items-center gap-3">
                 {cartItems.length > 0 && (
                   <button
                     onClick={clearCart}
-                    className="text-xs text-rose-500 hover:underline flex items-center gap-1"
+                    className="text-xs font-semibold text-rose-500 flex items-center gap-1"
                   >
                     <Trash2 className="w-3.5 h-3.5" /> Clear
                   </button>
                 )}
+                <button
+                  onClick={() => setCartOpen(false)}
+                  className="rounded-lg p-1 hover:bg-slate-100"
+                >
+                  <X className="w-5 h-5 text-slate-500" />
+                </button>
               </div>
+            </div>
 
+            <div className="flex-1 overflow-y-auto p-5 space-y-4">
               {cartItems.length === 0 ? (
-                <p className="text-xs text-slate-500 py-4 text-center">
-                  Select a store and add items to place an order.
-                </p>
+                <div className="py-16 text-center space-y-3">
+                  <ShoppingCart className="w-12 h-12 text-slate-200 mx-auto" />
+                  <p className="text-sm font-semibold text-slate-600">Your cart is empty</p>
+                  <button
+                    onClick={() => setCartOpen(false)}
+                    className="rounded-xl bg-[#0C831F] px-5 py-2 text-xs font-bold text-white"
+                  >
+                    Browse Products
+                  </button>
+                </div>
               ) : (
                 <>
-                  <div className="rounded-xl bg-slate-50 px-3 py-2 text-xs">
-                    Ordering from: <span className="font-bold text-navy">{cartStore?.name}</span>
+                  <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 text-xs flex items-center justify-between">
+                    <div>
+                      <div className="font-extrabold text-[#0C831F]">
+                        ⚡ Delivery in ~{(cartStore?.avgPrepMinutes || 15) + 10} mins
+                      </div>
+                      <div className="text-slate-600">From {cartStore?.name}</div>
+                    </div>
                   </div>
 
-                  <div className="space-y-2.5 max-h-56 overflow-y-auto pr-1">
+                  <div className="space-y-3">
                     {cartItems.map((item) => (
                       <div
                         key={`${item.storeProductId}-${item.variantId}`}
                         className="flex items-center justify-between gap-2 text-xs"
                       >
                         <div className="min-w-0 flex-1">
-                          <p className="font-semibold text-slate-800 truncate">{item.name}</p>
+                          <p className="font-bold text-slate-800 truncate">{item.name}</p>
                           <p className="text-slate-400">
                             {item.variantLabel} • {formatINR(item.unitPricePaise, currency)}
                           </p>
                         </div>
-                        <div className="flex items-center gap-1.5 rounded-lg border border-slate-200 px-1.5 py-0.5">
+                        <div className="flex items-center gap-1.5 rounded-lg bg-[#0C831F] px-2 py-1 text-white">
                           <button
                             onClick={() => updateCartQty(item.storeProductId, item.variantId, -1)}
                           >
@@ -824,7 +1012,7 @@ export function CustomerPanel() {
                             <Plus className="w-3 h-3" />
                           </button>
                         </div>
-                        <span className="font-bold text-navy w-14 text-right">
+                        <span className="font-extrabold text-navy w-14 text-right">
                           {formatINR(item.unitPricePaise * item.quantity, currency)}
                         </span>
                       </div>
@@ -833,14 +1021,14 @@ export function CustomerPanel() {
 
                   <div>
                     <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                      Additional note for shop
+                      Shop / Delivery Note
                     </label>
                     <input
                       type="text"
                       value={customNote}
                       onChange={(e) => setCustomNote(e.target.value)}
-                      placeholder="Optional delivery or item substitution note"
-                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs outline-none focus:border-saffron"
+                      placeholder="Optional note..."
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs outline-none"
                     />
                   </div>
 
@@ -850,9 +1038,9 @@ export function CustomerPanel() {
                       <button
                         type="button"
                         onClick={() => setShowNewAddress(!showNewAddress)}
-                        className="text-xs font-semibold text-saffron hover:underline"
+                        className="text-xs font-bold text-[#0C831F]"
                       >
-                        {showNewAddress ? 'Close Map' : '+ Pin / New Address'}
+                        {showNewAddress ? 'Close Map' : '+ Pin New Address'}
                       </button>
                     </div>
 
@@ -884,7 +1072,7 @@ export function CustomerPanel() {
                               setPinLat(lat);
                               setPinLng(lng);
                             }}
-                            height="160px"
+                            height="150px"
                           />
                           <div className="grid grid-cols-3 gap-2">
                             <input
@@ -907,7 +1095,7 @@ export function CustomerPanel() {
                             required
                             value={newAddrText}
                             onChange={(e) => setNewAddrText(e.target.value)}
-                            placeholder="Full address (House no, Street, Colony)"
+                            placeholder="Full address (House no, Street)"
                             className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
                           />
                           <button
@@ -944,15 +1132,10 @@ export function CustomerPanel() {
                             key={m.id}
                             type="button"
                             disabled={!m.enabled}
-                            title={
-                              m.enabled
-                                ? m.label
-                                : `${m.label} requires configuration in Super Admin / .env`
-                            }
                             onClick={() => setPaymentMethod(m.id as typeof paymentMethod)}
                             className={`flex flex-col items-center gap-1 rounded-xl border p-2 text-[11px] font-semibold transition disabled:opacity-40 ${
                               paymentMethod === m.id
-                                ? 'border-saffron bg-orange-50 text-saffron'
+                                ? 'border-[#0C831F] bg-emerald-50 text-[#0C831F]'
                                 : 'border-slate-200 text-slate-600'
                             }`}
                           >
@@ -963,48 +1146,46 @@ export function CustomerPanel() {
                       })}
                     </div>
                   </div>
-
-                  <div className="space-y-1 pt-2 border-t border-slate-100 text-xs">
-                    <div className="flex justify-between text-slate-600">
-                      <span>Items Total</span>
-                      <span>{formatINR(itemsTotalPaise, currency)}</span>
-                    </div>
-                    <div className="flex justify-between text-slate-600">
-                      <span>Delivery Fee</span>
-                      <span>
-                        {deliveryFeePaise === 0 ? (
-                          <span className="text-forest font-bold">FREE</span>
-                        ) : (
-                          formatINR(deliveryFeePaise, currency)
-                        )}
-                      </span>
-                    </div>
-                    {selectedCity && deliveryFeePaise > 0 && (
-                      <p className="text-[11px] text-forest">
-                        Add {formatINR(selectedCity.freeDeliveryAbovePaise - itemsTotalPaise, currency)}{' '}
-                        more for FREE delivery
-                      </p>
-                    )}
-                    <div className="flex justify-between font-extrabold text-navy text-sm pt-1.5 border-t border-slate-100">
-                      <span>To Pay</span>
-                      <span>{formatINR(grandTotalPaise, currency)}</span>
-                    </div>
-                  </div>
-
-                  <button
-                    disabled={placingOrder}
-                    onClick={handlePlaceOrder}
-                    className="w-full rounded-xl bg-saffron py-3 text-sm font-extrabold text-white shadow-sm hover:opacity-95 disabled:opacity-50"
-                  >
-                    {placingOrder
-                      ? 'Placing Order...'
-                      : user
-                        ? `Place Order • ${formatINR(grandTotalPaise, currency)}`
-                        : 'Login with OTP to Place Order'}
-                  </button>
                 </>
               )}
             </div>
+
+            {cartItems.length > 0 && (
+              <div className="border-t border-slate-200 p-5 bg-slate-50 space-y-3">
+                <div className="space-y-1 text-xs">
+                  <div className="flex justify-between text-slate-600">
+                    <span>Items Total</span>
+                    <span>{formatINR(itemsTotalPaise, currency)}</span>
+                  </div>
+                  <div className="flex justify-between text-slate-600">
+                    <span>Delivery Fee</span>
+                    <span>
+                      {deliveryFeePaise === 0 ? (
+                        <span className="text-[#0C831F] font-bold">FREE</span>
+                      ) : (
+                        formatINR(deliveryFeePaise, currency)
+                      )}
+                    </span>
+                  </div>
+                  <div className="flex justify-between font-black text-navy text-sm pt-1">
+                    <span>Grand Total</span>
+                    <span>{formatINR(grandTotalPaise, currency)}</span>
+                  </div>
+                </div>
+
+                <button
+                  disabled={placingOrder}
+                  onClick={handlePlaceOrder}
+                  className="w-full rounded-xl bg-[#0C831F] py-3.5 text-sm font-extrabold text-white shadow-sm hover:opacity-95 disabled:opacity-50"
+                >
+                  {placingOrder
+                    ? 'Placing Order...'
+                    : user
+                      ? `Place Order • ${formatINR(grandTotalPaise, currency)}`
+                      : 'Sign In to Place Order'}
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}
