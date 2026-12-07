@@ -106,7 +106,7 @@ router.post('/users', requireAuth, requireRole('super_admin'), async (req, res, 
           ? {
               isOnline: true,
               vehicleType: data.vehicleType || 'bike',
-              vehicleNumber: data.vehicleNumber || 'UK-04-TY-0001',
+              vehicleNumber: data.vehicleNumber || '',
               cashInHandPaise: 0,
               earningsBalancePaise: 0,
               totalDeliveries: 0,

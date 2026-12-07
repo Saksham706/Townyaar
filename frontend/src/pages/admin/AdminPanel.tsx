@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
-  Shield,
   BookOpen,
   MapPin,
   Store as StoreIcon,
@@ -10,8 +9,10 @@ import {
   Upload,
   Trash2,
   Search,
+  Tags,
+  Settings,
 } from 'lucide-react';
-import { apiFetch, formatINR } from '../../api/client';
+import { apiFetch, formatINR, uploadImageFile } from '../../api/client';
 import { useApp } from '../../context/AppContext';
 import {
   Category,
@@ -22,6 +23,7 @@ import {
   User,
   UserRole,
 } from '../../types';
+import { LeafletMapPicker } from '../../components/LeafletMapPicker';
 
 interface PlatformAnalytics {
   totalOrders: number;
@@ -38,8 +40,10 @@ interface PlatformAnalytics {
 }
 
 export function AdminPanel() {
-  const { user, demoLogin, showToast } = useApp();
-  const [tab, setTab] = useState<'master' | 'cities' | 'stores' | 'users' | 'ledger'>('master');
+  const { platformConfig, integrations, refreshCities, refreshConfig, showToast } = useApp();
+  const [tab, setTab] = useState<
+    'master' | 'categories' | 'cities' | 'stores' | 'users' | 'ledger' | 'settings'
+  >('master');
   const [analytics, setAnalytics] = useState<PlatformAnalytics | null>(null);
   const [masterItems, setMasterItems] = useState<MasterProduct[]>([]);
   const [masterSearch, setMasterSearch] = useState('');
@@ -49,24 +53,26 @@ export function AdminPanel() {
   const [users, setUsers] = useState<User[]>([]);
   const [ledger, setLedger] = useState<LedgerEntry[]>([]);
 
-  // Master Product form
+  const [newCategory, setNewCategory] = useState({ name: '', icon: '🛍️', description: '' });
+
   const [newMaster, setNewMaster] = useState({
     name: '',
     brand: '',
     barcode: '',
     categoryId: '',
-    defaultUnit: '500 g',
-    mrpRupees: '90',
+    defaultUnit: '',
+    mrpRupees: '',
     description: '',
+    imageUrl: '',
   });
   const [bulkCsv, setBulkCsv] = useState('');
+  const [uploading, setUploading] = useState(false);
 
-  // City form
   const [newCity, setNewCity] = useState({
     name: '',
-    state: 'Uttarakhand',
-    lat: '29.3803',
-    lng: '79.4636',
+    state: '',
+    lat: 29.3948,
+    lng: 79.1265,
     deliveryRupees: '25',
     freeAboveRupees: '299',
     commissionPercent: '10',
@@ -74,18 +80,36 @@ export function AdminPanel() {
     cashLimitRupees: '2000',
   });
 
-  // New User form
   const [newUser, setNewUser] = useState({
     phone: '',
     name: '',
-    role: 'delivery_partner' as UserRole,
+    role: 'city_manager' as UserRole,
     cityId: '',
   });
 
-  const isAllowed = user && user.role === 'super_admin';
+  const [settingsForm, setSettingsForm] = useState({
+    brandName: '',
+    tagline: '',
+    upiId: '',
+    upiMerchantName: '',
+    supportPhone: '',
+    supportEmail: '',
+  });
+
+  useEffect(() => {
+    if (platformConfig) {
+      setSettingsForm({
+        brandName: platformConfig.brandName || '',
+        tagline: platformConfig.tagline || '',
+        upiId: platformConfig.upiId || '',
+        upiMerchantName: platformConfig.upiMerchantName || '',
+        supportPhone: platformConfig.supportPhone || '',
+        supportEmail: platformConfig.supportEmail || '',
+      });
+    }
+  }, [platformConfig]);
 
   const loadAll = useCallback(async () => {
-    if (!isAllowed) return;
     const [aRes, mRes, cRes, catRes, sRes, uRes, lRes] = await Promise.all([
       apiFetch<PlatformAnalytics>('/admin/analytics'),
       apiFetch<{ items: MasterProduct[] }>(
@@ -110,34 +134,43 @@ export function AdminPanel() {
     if (cRes.cities[0] && !newUser.cityId) {
       setNewUser((p) => ({ ...p, cityId: cRes.cities[0]._id }));
     }
-  }, [isAllowed, masterSearch, newMaster.categoryId, newUser.cityId]);
+  }, [masterSearch, newMaster.categoryId, newUser.cityId]);
 
   useEffect(() => {
     loadAll().catch(() => {});
   }, [loadAll]);
 
-  if (!isAllowed) {
-    return (
-      <div className="mx-auto max-w-xl px-4 py-12">
-        <div className="rounded-2xl bg-white p-8 text-center border border-slate-200 shadow-xs space-y-4">
-          <Shield className="w-12 h-12 text-saffron mx-auto" />
-          <h2 className="text-xl font-extrabold text-navy">Super Admin &amp; Master Catalog Panel</h2>
-          <p className="text-sm text-slate-600">
-            Manage multi-city expansion, the global Master Catalog (CRUD + CSV Bulk Import), store payouts, user roles, and the central ledger.
-          </p>
-          <button
-            onClick={() => demoLogin('super_admin')}
-            className="rounded-xl bg-saffron px-5 py-2.5 text-sm font-bold text-white"
-          >
-            Login as Demo Super Admin (Saksham)
-          </button>
-        </div>
-      </div>
-    );
-  }
+  const handleMasterImageUpload = async (file: File) => {
+    setUploading(true);
+    try {
+      const url = await uploadImageFile(file);
+      setNewMaster((p) => ({ ...p, imageUrl: url }));
+      showToast('Uploaded image to Cloudinary!');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Upload failed');
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const handleCreateCategory = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await apiFetch('/categories', {
+        method: 'POST',
+        body: JSON.stringify(newCategory),
+      });
+      setNewCategory({ name: '', icon: '🛍️', description: '' });
+      await loadAll();
+      showToast('Category added to MongoDB');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to create category');
+    }
+  };
 
   const handleCreateMaster = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!newMaster.categoryId) return showToast('Create a category first');
     try {
       await apiFetch('/master-catalog', {
         method: 'POST',
@@ -146,12 +179,13 @@ export function AdminPanel() {
           brand: newMaster.brand || 'Generic',
           barcode: newMaster.barcode || undefined,
           categoryId: newMaster.categoryId,
-          defaultUnit: newMaster.defaultUnit,
+          defaultUnit: newMaster.defaultUnit || '1 pc',
           description: newMaster.description,
+          imageUrl: newMaster.imageUrl,
           defaultVariants: [
             {
-              label: newMaster.defaultUnit,
-              mrpPaise: Math.round(Number(newMaster.mrpRupees) * 100),
+              label: newMaster.defaultUnit || '1 pc',
+              mrpPaise: Math.round(Number(newMaster.mrpRupees || 0) * 100),
             },
           ],
         }),
@@ -161,7 +195,10 @@ export function AdminPanel() {
         name: '',
         brand: '',
         barcode: '',
+        defaultUnit: '',
+        mrpRupees: '',
         description: '',
+        imageUrl: '',
       });
       await loadAll();
       showToast('Added item to Master Catalog');
@@ -202,7 +239,7 @@ export function AdminPanel() {
         body: JSON.stringify({
           name: newCity.name,
           state: newCity.state,
-          center: { lat: Number(newCity.lat), lng: Number(newCity.lng) },
+          center: { lat: newCity.lat, lng: newCity.lng },
           defaultDeliveryFeePaise: Math.round(Number(newCity.deliveryRupees) * 100),
           freeDeliveryAbovePaise: Math.round(Number(newCity.freeAboveRupees) * 100),
           defaultCommissionPercent: Number(newCity.commissionPercent),
@@ -210,12 +247,21 @@ export function AdminPanel() {
           riderCashLimitPaise: Math.round(Number(newCity.cashLimitRupees) * 100),
         }),
       });
-      setNewCity({ ...newCity, name: '' });
-      await loadAll();
-      showToast('New city launched!');
+      setNewCity({ ...newCity, name: '', state: '' });
+      await Promise.all([loadAll(), refreshCities()]);
+      showToast('New city launched in MongoDB!');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Failed to create city');
     }
+  };
+
+  const handleToggleStoreApproval = async (store: Store) => {
+    await apiFetch(`/stores/${store._id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ isApproved: !store.isApproved }),
+    });
+    await loadAll();
+    showToast(`${store.name} ${!store.isApproved ? 'approved' : 'unapproved'}`);
   };
 
   const handleSettleStore = async (store: Store) => {
@@ -233,11 +279,14 @@ export function AdminPanel() {
     try {
       await apiFetch('/admin/users', {
         method: 'POST',
-        body: JSON.stringify(newUser),
+        body: JSON.stringify({
+          ...newUser,
+          cityId: newUser.cityId || undefined,
+        }),
       });
       setNewUser({ ...newUser, phone: '', name: '' });
       await loadAll();
-      showToast('User created');
+      showToast('User saved to MongoDB');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Failed to create user');
     }
@@ -252,12 +301,26 @@ export function AdminPanel() {
     showToast('Role updated');
   };
 
+  const handleSaveSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await apiFetch('/config', {
+        method: 'PATCH',
+        body: JSON.stringify(settingsForm),
+      });
+      await refreshConfig();
+      showToast('Platform settings saved to MongoDB!');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to update settings');
+    }
+  };
+
   return (
     <div className="mx-auto max-w-7xl px-4 py-6 space-y-6">
       <div>
-        <h1 className="text-2xl font-extrabold text-navy">TownYaar Super Admin Command Center</h1>
+        <h1 className="text-2xl font-extrabold text-navy">Super Admin Command Center</h1>
         <p className="text-sm text-slate-500">
-          Multi-city infrastructure, Global Master Catalog, Store Settlements &amp; Central Ledger
+          Dynamic MongoDB management for Cities, Categories, Master Catalog, Staff &amp; Settlements
         </p>
       </div>
 
@@ -296,18 +359,20 @@ export function AdminPanel() {
 
       <div className="flex flex-wrap gap-2">
         {[
+          { id: 'cities', label: `Cities (${cities.length})`, icon: MapPin },
+          { id: 'categories', label: `Categories (${categories.length})`, icon: Tags },
           { id: 'master', label: `Master Catalog (${masterItems.length})`, icon: BookOpen },
-          { id: 'cities', label: `Cities & Pricing (${cities.length})`, icon: MapPin },
           { id: 'stores', label: `Stores & Payouts (${stores.length})`, icon: StoreIcon },
           { id: 'users', label: `Users & Roles (${users.length})`, icon: Users },
           { id: 'ledger', label: `Central Ledger (${ledger.length})`, icon: Wallet },
+          { id: 'settings', label: 'Platform Settings', icon: Settings },
         ].map((t) => {
           const Icon = t.icon;
           return (
             <button
               key={t.id}
               onClick={() => setTab(t.id as typeof tab)}
-              className={`flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold border ${
+              className={`flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-bold border ${
                 tab === t.id
                   ? 'bg-navy text-white border-navy'
                   : 'bg-white text-slate-600 border-slate-200'
@@ -319,11 +384,56 @@ export function AdminPanel() {
         })}
       </div>
 
+      {/* CATEGORIES TAB */}
+      {tab === 'categories' && (
+        <div className="grid gap-5 lg:grid-cols-12">
+          <form
+            onSubmit={handleCreateCategory}
+            className="lg:col-span-4 rounded-2xl bg-white p-5 border border-slate-200 space-y-3 h-fit"
+          >
+            <h3 className="font-extrabold text-navy text-sm">Create Store Category</h3>
+            <input
+              required
+              placeholder="Category Name (e.g. Grocery & Kirana)"
+              value={newCategory.name}
+              onChange={(e) => setNewCategory({ ...newCategory, name: e.target.value })}
+              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
+            />
+            <input
+              placeholder="Icon Emoji (e.g. 🛒)"
+              value={newCategory.icon}
+              onChange={(e) => setNewCategory({ ...newCategory, icon: e.target.value })}
+              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
+            />
+            <input
+              placeholder="Short Description"
+              value={newCategory.description}
+              onChange={(e) => setNewCategory({ ...newCategory, description: e.target.value })}
+              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
+            />
+            <button type="submit" className="w-full rounded-xl bg-saffron py-2 text-xs font-bold text-white">
+              Save Category
+            </button>
+          </form>
+
+          <div className="lg:col-span-8 grid gap-3 sm:grid-cols-2">
+            {categories.map((c) => (
+              <div key={c._id} className="rounded-2xl bg-white p-4 border border-slate-200 flex items-center gap-3">
+                <div className="text-2xl">{c.icon}</div>
+                <div>
+                  <div className="font-extrabold text-navy text-sm">{c.name}</div>
+                  <div className="text-xs text-slate-500">{c.description || c.slug}</div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* MASTER CATALOG TAB */}
       {tab === 'master' && (
         <div className="space-y-5">
           <div className="grid gap-5 lg:grid-cols-2">
-            {/* Add Single Master SKU */}
             <form
               onSubmit={handleCreateMaster}
               className="rounded-2xl bg-white p-5 border border-slate-200 space-y-3"
@@ -334,13 +444,13 @@ export function AdminPanel() {
               <div className="grid gap-2.5 sm:grid-cols-2">
                 <input
                   required
-                  placeholder="Product Name (e.g. Amul Gold Milk)"
+                  placeholder="Product Name"
                   value={newMaster.name}
                   onChange={(e) => setNewMaster({ ...newMaster, name: e.target.value })}
                   className="rounded-xl border border-slate-200 px-3 py-2 text-xs"
                 />
                 <input
-                  placeholder="Brand (e.g. Amul)"
+                  placeholder="Brand"
                   value={newMaster.brand}
                   onChange={(e) => setNewMaster({ ...newMaster, brand: e.target.value })}
                   className="rounded-xl border border-slate-200 px-3 py-2 text-xs"
@@ -363,18 +473,41 @@ export function AdminPanel() {
                   ))}
                 </select>
                 <input
+                  required
                   placeholder="Default Unit (e.g. 500 ml)"
                   value={newMaster.defaultUnit}
                   onChange={(e) => setNewMaster({ ...newMaster, defaultUnit: e.target.value })}
                   className="rounded-xl border border-slate-200 px-3 py-2 text-xs"
                 />
                 <input
+                  required
                   type="number"
                   placeholder="Default MRP ₹"
                   value={newMaster.mrpRupees}
                   onChange={(e) => setNewMaster({ ...newMaster, mrpRupees: e.target.value })}
                   className="rounded-xl border border-slate-200 px-3 py-2 text-xs"
                 />
+                {integrations?.cloudinaryConfigured && (
+                  <label className="sm:col-span-2 flex items-center gap-2 rounded-xl border border-dashed border-slate-300 px-3 py-2 text-xs text-slate-600 cursor-pointer">
+                    <Upload className="w-4 h-4 text-saffron" />
+                    <span>
+                      {uploading
+                        ? 'Uploading...'
+                        : newMaster.imageUrl
+                          ? 'Image uploaded to Cloudinary ✓'
+                          : 'Upload Product Image (Cloudinary)'}
+                    </span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (f) handleMasterImageUpload(f);
+                      }}
+                    />
+                  </label>
+                )}
               </div>
               <button
                 type="submit"
@@ -384,7 +517,6 @@ export function AdminPanel() {
               </button>
             </form>
 
-            {/* Bulk CSV Import */}
             <div className="rounded-2xl bg-white p-5 border border-slate-200 space-y-3">
               <h3 className="font-extrabold text-navy flex items-center gap-2 text-sm">
                 <Upload className="w-4 h-4 text-forest" /> Bulk Master Catalog CSV Import
@@ -393,7 +525,7 @@ export function AdminPanel() {
                 rows={4}
                 value={bulkCsv}
                 onChange={(e) => setBulkCsv(e.target.value)}
-                placeholder={`barcode,name,brand,category,variant,mrp_rupees\n8901491101837,Lays Classic Salted,Lays,grocery,50 g,20\n8901063010116,Britannia Good Day,Britannia,grocery,100 g,25`}
+                placeholder="barcode,name,brand,category,variant,mrp_rupees"
                 className="w-full rounded-xl border border-slate-200 p-2.5 text-xs font-mono"
               />
               <button
@@ -428,18 +560,29 @@ export function AdminPanel() {
                     key={m._id}
                     className="rounded-xl border border-slate-200 p-3.5 flex items-start justify-between gap-2"
                   >
-                    <div>
-                      <div className="text-[10px] font-bold uppercase text-slate-400">
-                        {cat?.icon} {m.brand} {m.barcode ? `• #${m.barcode}` : ''}
-                      </div>
-                      <div className="font-bold text-sm text-navy">{m.name}</div>
-                      <div className="text-xs text-slate-500 mt-0.5">
-                        {m.defaultVariants.map((v) => `${v.label}: ${formatINR(v.mrpPaise)}`).join(' | ')}
+                    <div className="flex gap-3 min-w-0">
+                      {m.imageUrl && (
+                        <img
+                          src={m.imageUrl}
+                          alt={m.name}
+                          className="h-12 w-12 rounded-lg object-cover shrink-0"
+                        />
+                      )}
+                      <div className="min-w-0">
+                        <div className="text-[10px] font-bold uppercase text-slate-400">
+                          {cat?.icon} {m.brand} {m.barcode ? `• #${m.barcode}` : ''}
+                        </div>
+                        <div className="font-bold text-sm text-navy truncate">{m.name}</div>
+                        <div className="text-xs text-slate-500 mt-0.5">
+                          {m.defaultVariants
+                            .map((v) => `${v.label}: ${formatINR(v.mrpPaise)}`)
+                            .join(' | ')}
+                        </div>
                       </div>
                     </div>
                     <button
                       onClick={() => handleDeleteMaster(m._id)}
-                      className="p-1.5 text-slate-400 hover:text-rose-600"
+                      className="p-1.5 text-slate-400 hover:text-rose-600 shrink-0"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
@@ -456,29 +599,34 @@ export function AdminPanel() {
         <div className="grid gap-5 lg:grid-cols-12">
           <form
             onSubmit={handleCreateCity}
-            className="lg:col-span-4 rounded-2xl bg-white p-5 border border-slate-200 space-y-3 h-fit"
+            className="lg:col-span-5 rounded-2xl bg-white p-5 border border-slate-200 space-y-3 h-fit"
           >
             <h3 className="font-extrabold text-navy text-sm">Launch New Town / City</h3>
-            <input
-              required
-              placeholder="City Name (e.g. Nainital)"
-              value={newCity.name}
-              onChange={(e) => setNewCity({ ...newCity, name: e.target.value })}
-              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
-            />
             <div className="grid grid-cols-2 gap-2">
               <input
-                placeholder="Lat"
-                value={newCity.lat}
-                onChange={(e) => setNewCity({ ...newCity, lat: e.target.value })}
+                required
+                placeholder="City Name"
+                value={newCity.name}
+                onChange={(e) => setNewCity({ ...newCity, name: e.target.value })}
                 className="rounded-xl border border-slate-200 px-3 py-2 text-xs"
               />
               <input
-                placeholder="Lng"
-                value={newCity.lng}
-                onChange={(e) => setNewCity({ ...newCity, lng: e.target.value })}
+                required
+                placeholder="State"
+                value={newCity.state}
+                onChange={(e) => setNewCity({ ...newCity, state: e.target.value })}
                 className="rounded-xl border border-slate-200 px-3 py-2 text-xs"
               />
+            </div>
+
+            <LeafletMapPicker
+              lat={newCity.lat}
+              lng={newCity.lng}
+              onChange={(lat, lng) => setNewCity({ ...newCity, lat, lng })}
+              height="160px"
+            />
+
+            <div className="grid grid-cols-2 gap-2">
               <input
                 placeholder="Delivery Fee ₹"
                 value={newCity.deliveryRupees}
@@ -505,24 +653,38 @@ export function AdminPanel() {
               />
             </div>
             <button type="submit" className="w-full rounded-xl bg-saffron py-2 text-xs font-bold text-white">
-              Add City
+              Add City to MongoDB
             </button>
           </form>
 
-          <div className="lg:col-span-8 grid gap-3 sm:grid-cols-2">
+          <div className="lg:col-span-7 grid gap-3 sm:grid-cols-2 h-fit">
             {cities.map((c) => (
               <div key={c._id} className="rounded-2xl bg-white p-4 border border-slate-200 space-y-2">
                 <div className="flex items-center justify-between">
-                  <h4 className="font-extrabold text-navy">{c.name}, {c.state}</h4>
+                  <h4 className="font-extrabold text-navy">
+                    {c.name}, {c.state}
+                  </h4>
                   <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700">
                     Active
                   </span>
                 </div>
                 <div className="grid grid-cols-2 gap-1.5 text-xs text-slate-600">
-                  <div>Delivery Fee: <span className="font-bold">{formatINR(c.defaultDeliveryFeePaise)}</span></div>
-                  <div>Free Above: <span className="font-bold">{formatINR(c.freeDeliveryAbovePaise)}</span></div>
-                  <div>Rider Payout: <span className="font-bold">{formatINR(c.defaultRiderPayoutPaise)}</span></div>
-                  <div>Rider Cash Limit: <span className="font-bold">{formatINR(c.riderCashLimitPaise)}</span></div>
+                  <div>
+                    Delivery Fee:{' '}
+                    <span className="font-bold">{formatINR(c.defaultDeliveryFeePaise)}</span>
+                  </div>
+                  <div>
+                    Free Above:{' '}
+                    <span className="font-bold">{formatINR(c.freeDeliveryAbovePaise)}</span>
+                  </div>
+                  <div>
+                    Rider Payout:{' '}
+                    <span className="font-bold">{formatINR(c.defaultRiderPayoutPaise)}</span>
+                  </div>
+                  <div>
+                    Cash Limit:{' '}
+                    <span className="font-bold">{formatINR(c.riderCashLimitPaise)}</span>
+                  </div>
                 </div>
               </div>
             ))}
@@ -547,16 +709,28 @@ export function AdminPanel() {
                     {city} • Owner: {owner} • Commission {s.commissionPercent}%
                   </p>
                   <p className="text-xs font-semibold text-emerald-700 mt-1">
-                    Payable Balance: {formatINR(s.payableBalancePaise)} (Gross Sales {formatINR(s.totalSalesPaise)})
+                    Payable: {formatINR(s.payableBalancePaise)} (Sales {formatINR(s.totalSalesPaise)})
                   </p>
                 </div>
-                <button
-                  disabled={s.payableBalancePaise <= 0}
-                  onClick={() => handleSettleStore(s)}
-                  className="rounded-xl bg-forest px-3.5 py-2 text-xs font-bold text-white disabled:opacity-40"
-                >
-                  Settle Payout
-                </button>
+                <div className="flex gap-2">
+                  <button
+                    onClick={() => handleToggleStoreApproval(s)}
+                    className={`rounded-xl px-3 py-2 text-xs font-bold ${
+                      s.isApproved
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : 'bg-amber-100 text-amber-800'
+                    }`}
+                  >
+                    {s.isApproved ? 'Approved' : 'Approve'}
+                  </button>
+                  <button
+                    disabled={s.payableBalancePaise <= 0}
+                    onClick={() => handleSettleStore(s)}
+                    className="rounded-xl bg-forest px-3 py-2 text-xs font-bold text-white disabled:opacity-40"
+                  >
+                    Settle
+                  </button>
+                </div>
               </div>
             );
           })}
@@ -601,6 +775,7 @@ export function AdminPanel() {
               onChange={(e) => setNewUser({ ...newUser, cityId: e.target.value })}
               className="rounded-xl border border-slate-200 px-3 py-2 text-xs"
             >
+              <option value="">Global / No City</option>
               {cities.map((c) => (
                 <option key={c._id} value={c._id}>
                   {c.name}
@@ -645,33 +820,122 @@ export function AdminPanel() {
       {/* CENTRAL LEDGER TAB */}
       {tab === 'ledger' && (
         <div className="rounded-2xl bg-white p-5 border border-slate-200 divide-y divide-slate-100">
-          {ledger.map((l) => (
-            <div key={l._id} className="py-2.5 flex items-center justify-between gap-3 text-xs">
-              <div>
-                <div className="flex items-center gap-2">
-                  <span className="rounded bg-slate-100 px-2 py-0.5 text-[10px] font-bold uppercase text-navy">
-                    {l.entityType}
-                  </span>
-                  <span className="font-bold text-navy">{l.entryType.replace(/_/g, ' ')}</span>
+          {ledger.length === 0 ? (
+            <p className="text-xs text-slate-500 py-4">No ledger transactions recorded yet.</p>
+          ) : (
+            ledger.map((l) => (
+              <div key={l._id} className="py-2.5 flex items-center justify-between gap-3 text-xs">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="rounded bg-slate-100 px-2 py-0.5 text-[10px] font-bold uppercase text-navy">
+                      {l.entityType}
+                    </span>
+                    <span className="font-bold text-navy">{l.entryType.replace(/_/g, ' ')}</span>
+                  </div>
+                  <p className="text-slate-500 mt-0.5">{l.note}</p>
                 </div>
-                <p className="text-slate-500 mt-0.5">{l.note}</p>
+                <div className="text-right">
+                  <div
+                    className={`font-extrabold ${
+                      l.direction === 'credit' ? 'text-emerald-700' : 'text-amber-700'
+                    }`}
+                  >
+                    {l.direction === 'credit' ? '+' : '-'}
+                    {formatINR(l.amountPaise)}
+                  </div>
+                  <div className="text-[10px] text-slate-400">
+                    {new Date(l.createdAt).toLocaleString()}
+                  </div>
+                </div>
               </div>
-              <div className="text-right">
-                <div
-                  className={`font-extrabold ${
-                    l.direction === 'credit' ? 'text-emerald-700' : 'text-amber-700'
-                  }`}
-                >
-                  {l.direction === 'credit' ? '+' : '-'}
-                  {formatINR(l.amountPaise)}
-                </div>
-                <div className="text-[10px] text-slate-400">
-                  {new Date(l.createdAt).toLocaleString()}
-                </div>
-              </div>
-            </div>
-          ))}
+            ))
+          )}
         </div>
+      )}
+
+      {/* PLATFORM SETTINGS TAB */}
+      {tab === 'settings' && (
+        <form
+          onSubmit={handleSaveSettings}
+          className="max-w-xl rounded-2xl bg-white p-6 border border-slate-200 space-y-4"
+        >
+          <h3 className="font-extrabold text-navy">Global Platform Settings (MongoDB)</h3>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div>
+              <label className="block text-xs font-bold text-slate-600 mb-1">Brand Name</label>
+              <input
+                value={settingsForm.brandName}
+                onChange={(e) => setSettingsForm({ ...settingsForm, brandName: e.target.value })}
+                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-600 mb-1">Tagline</label>
+              <input
+                value={settingsForm.tagline}
+                onChange={(e) => setSettingsForm({ ...settingsForm, tagline: e.target.value })}
+                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-600 mb-1">
+                Doorstep UPI ID (for Rider QR)
+              </label>
+              <input
+                placeholder="e.g. merchant@bank"
+                value={settingsForm.upiId}
+                onChange={(e) => setSettingsForm({ ...settingsForm, upiId: e.target.value })}
+                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-600 mb-1">
+                UPI Merchant Name
+              </label>
+              <input
+                value={settingsForm.upiMerchantName}
+                onChange={(e) =>
+                  setSettingsForm({ ...settingsForm, upiMerchantName: e.target.value })
+                }
+                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-600 mb-1">Support Phone</label>
+              <input
+                value={settingsForm.supportPhone}
+                onChange={(e) => setSettingsForm({ ...settingsForm, supportPhone: e.target.value })}
+                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-600 mb-1">Support Email</label>
+              <input
+                type="email"
+                value={settingsForm.supportEmail}
+                onChange={(e) => setSettingsForm({ ...settingsForm, supportEmail: e.target.value })}
+                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
+              />
+            </div>
+          </div>
+          <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 text-xs text-slate-600 space-y-1">
+            <div>
+              Cloudinary Status:{' '}
+              <strong className={integrations?.cloudinaryConfigured ? 'text-forest' : 'text-amber-700'}>
+                {integrations?.cloudinaryConfigured ? 'Connected' : 'Not Configured'}
+              </strong>
+            </div>
+            <div>
+              Razorpay Status:{' '}
+              <strong className={integrations?.razorpayConfigured ? 'text-forest' : 'text-amber-700'}>
+                {integrations?.razorpayConfigured ? 'Connected' : 'Not Configured'}
+              </strong>
+            </div>
+          </div>
+          <button type="submit" className="rounded-xl bg-navy px-5 py-2.5 text-xs font-bold text-white">
+            Save Platform Settings
+          </button>
+        </form>
       )}
     </div>
   );

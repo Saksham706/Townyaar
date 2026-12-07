@@ -1,7 +1,7 @@
 const API_BASE = '/api/v1';
 
-export function formatINR(paise: number): string {
-  return `₹${(paise / 100).toLocaleString('en-IN', {
+export function formatINR(paise: number, symbol = '₹'): string {
+  return `${symbol}${(paise / 100).toLocaleString('en-IN', {
     minimumFractionDigits: paise % 100 === 0 ? 0 : 2,
     maximumFractionDigits: 2,
   })}`;
@@ -66,4 +66,22 @@ export async function apiFetch<T>(
     throw new Error(data.error || `Request failed (${res.status})`);
   }
   return data as T;
+}
+
+export async function uploadImageFile(file: File): Promise<string> {
+  const token = getToken();
+  const formData = new FormData();
+  formData.append('file', file);
+
+  const res = await fetch(`${API_BASE}/uploads/image`, {
+    method: 'POST',
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+    body: formData,
+  });
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || 'Image upload failed');
+  }
+  return data.imageUrl as string;
 }

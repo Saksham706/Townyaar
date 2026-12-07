@@ -5,6 +5,22 @@ export type UserRole =
   | 'city_manager'
   | 'super_admin';
 
+export interface PlatformConfig {
+  brandName: string;
+  tagline: string;
+  upiId: string;
+  upiMerchantName: string;
+  supportPhone: string;
+  supportEmail: string;
+  defaultCurrencySymbol: string;
+}
+
+export interface IntegrationsConfig {
+  razorpayConfigured: boolean;
+  razorpayKeyId: string | null;
+  cloudinaryConfigured: boolean;
+}
+
 export interface City {
   _id: string;
   name: string;

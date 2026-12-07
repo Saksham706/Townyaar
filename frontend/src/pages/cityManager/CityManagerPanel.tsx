@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Building2, Bike, Store as StoreIcon, Banknote, CheckCircle } from 'lucide-react';
+import { Bike, Store as StoreIcon, Banknote, CheckCircle } from 'lucide-react';
 import { apiFetch, formatINR } from '../../api/client';
 import { useApp } from '../../context/AppContext';
 import { Order, Store, User } from '../../types';
@@ -17,7 +17,7 @@ interface CityAnalytics {
 }
 
 export function CityManagerPanel() {
-  const { user, demoLogin, socket, showToast } = useApp();
+  const { user, socket, showToast } = useApp();
   const [tab, setTab] = useState<'dispatch' | 'riders' | 'stores'>('dispatch');
   const [analytics, setAnalytics] = useState<CityAnalytics | null>(null);
   const [orders, setOrders] = useState<Order[]>([]);
@@ -25,12 +25,12 @@ export function CityManagerPanel() {
   const [stores, setStores] = useState<Store[]>([]);
   const [assignRiderMap, setAssignRiderMap] = useState<Record<string, string>>({});
 
-  const isAllowed = user && ['city_manager', 'super_admin'].includes(user.role);
   const cityId =
     user?.cityId && typeof user.cityId === 'object' ? user.cityId._id : user?.cityId;
+  const cityName =
+    user?.cityId && typeof user.cityId === 'object' ? user.cityId.name : 'Assigned City';
 
   const loadCityData = useCallback(async () => {
-    if (!isAllowed) return;
     const storeQuery = cityId ? `?cityId=${cityId}&includeUnapproved=true` : '?includeUnapproved=true';
     const [aRes, oRes, rRes, sRes] = await Promise.all([
       apiFetch<CityAnalytics>('/admin/analytics'),
@@ -42,14 +42,14 @@ export function CityManagerPanel() {
     setOrders(oRes.orders);
     setRiders(rRes.riders);
     setStores(sRes.stores);
-  }, [isAllowed, cityId]);
+  }, [cityId]);
 
   useEffect(() => {
     loadCityData().catch(() => {});
   }, [loadCityData]);
 
   useEffect(() => {
-    if (!socket || !isAllowed) return;
+    if (!socket) return;
     const refresh = () => loadCityData();
     socket.on('order:created', refresh);
     socket.on('order:updated', refresh);
@@ -59,27 +59,7 @@ export function CityManagerPanel() {
       socket.off('order:updated', refresh);
       socket.off('rider:assigned', refresh);
     };
-  }, [socket, isAllowed, loadCityData]);
-
-  if (!isAllowed) {
-    return (
-      <div className="mx-auto max-w-xl px-4 py-12">
-        <div className="rounded-2xl bg-white p-8 text-center border border-slate-200 shadow-xs space-y-4">
-          <Building2 className="w-12 h-12 text-saffron mx-auto" />
-          <h2 className="text-xl font-extrabold text-navy">City Manager Operations Panel</h2>
-          <p className="text-sm text-slate-600">
-            Dispatch riders to local orders, settle rider COD cash-in-hand deposits, and approve stores in your city.
-          </p>
-          <button
-            onClick={() => demoLogin('city_manager')}
-            className="rounded-xl bg-saffron px-5 py-2.5 text-sm font-bold text-white"
-          >
-            Login as Demo City Manager (Priya Pant — Ramnagar)
-          </button>
-        </div>
-      </div>
-    );
-  }
+  }, [socket, loadCityData]);
 
   const assignRider = async (orderId: string) => {
     const riderId = assignRiderMap[orderId] || riders.find((r) => r.riderProfile?.isOnline)?._id;
@@ -137,16 +117,13 @@ export function CityManagerPanel() {
 
   return (
     <div className="mx-auto max-w-7xl px-4 py-6 space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-extrabold text-navy">City Operations Desk</h1>
-          <p className="text-sm text-slate-500">
-            Live city dispatch, rider COD cash reconciliation &amp; store approvals
-          </p>
-        </div>
+      <div>
+        <h1 className="text-2xl font-extrabold text-navy">City Operations Desk — {cityName}</h1>
+        <p className="text-sm text-slate-500">
+          Live city dispatch, rider COD cash reconciliation &amp; store approvals
+        </p>
       </div>
 
-      {/* KPIs */}
       {analytics && (
         <div className="grid gap-3 sm:grid-cols-4">
           <div className="rounded-2xl bg-white p-4 border border-slate-200">
@@ -160,7 +137,7 @@ export function CityManagerPanel() {
             </div>
           </div>
           <div className="rounded-2xl bg-white p-4 border border-slate-200">
-            <div className="text-xs font-bold text-slate-500">Active Stores</div>
+            <div className="text-xs font-bold text-slate-500">City Stores</div>
             <div className="text-2xl font-black text-navy mt-1">{analytics.storesCount}</div>
           </div>
           <div className="rounded-2xl bg-white p-4 border border-slate-200">
@@ -195,82 +172,88 @@ export function CityManagerPanel() {
 
       {tab === 'dispatch' && (
         <div className="space-y-3">
-          {orders.map((order) => {
-            const store = typeof order.storeId === 'object' ? order.storeId : null;
-            const rider =
-              order.deliveryPartnerId && typeof order.deliveryPartnerId === 'object'
-                ? order.deliveryPartnerId
-                : null;
-            return (
-              <div
-                key={order._id}
-                className="rounded-2xl bg-white p-4 border border-slate-200 flex flex-wrap items-center justify-between gap-4"
-              >
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2">
-                    <span className="font-extrabold text-navy">{order.orderNumber}</span>
-                    <StatusBadge status={order.status} />
-                    <span className="text-xs font-bold text-slate-600">
-                      {formatINR(order.pricing.grandTotalPaise)} ({order.paymentMethod.toUpperCase()})
-                    </span>
+          {orders.length === 0 ? (
+            <div className="rounded-2xl bg-white p-8 text-center border border-slate-200 text-sm text-slate-500">
+              No orders in {cityName} yet.
+            </div>
+          ) : (
+            orders.map((order) => {
+              const store = typeof order.storeId === 'object' ? order.storeId : null;
+              const rider =
+                order.deliveryPartnerId && typeof order.deliveryPartnerId === 'object'
+                  ? order.deliveryPartnerId
+                  : null;
+              return (
+                <div
+                  key={order._id}
+                  className="rounded-2xl bg-white p-4 border border-slate-200 flex flex-wrap items-center justify-between gap-4"
+                >
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2">
+                      <span className="font-extrabold text-navy">{order.orderNumber}</span>
+                      <StatusBadge status={order.status} />
+                      <span className="text-xs font-bold text-slate-600">
+                        {formatINR(order.pricing.grandTotalPaise)} ({order.paymentMethod.toUpperCase()})
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-600">
+                      Store: <span className="font-semibold">{store?.name}</span> → Drop:{' '}
+                      {order.deliveryAddress.fullAddress}
+                    </p>
+                    <p className="text-[11px] text-slate-400">
+                      Pickup OTP:{' '}
+                      <span className="font-mono font-bold text-navy">{order.pickupOtp}</span> •
+                      Delivery OTP:{' '}
+                      <span className="font-mono font-bold text-navy">{order.deliveryOtp}</span>
+                    </p>
                   </div>
-                  <p className="text-xs text-slate-600">
-                    Store: <span className="font-semibold">{store?.name}</span> → Drop:{' '}
-                    {order.deliveryAddress.fullAddress}
-                  </p>
-                  <p className="text-[11px] text-slate-400">
-                    Pickup OTP: <span className="font-mono font-bold text-navy">{order.pickupOtp}</span> • Delivery OTP:{' '}
-                    <span className="font-mono font-bold text-navy">{order.deliveryOtp}</span>
-                  </p>
-                </div>
 
-                {['ACCEPTED', 'PREPARING', 'READY_FOR_PICKUP'].includes(order.status) ? (
-                  <div className="flex items-center gap-2">
-                    <select
-                      value={assignRiderMap[order._id] || rider?._id || ''}
-                      onChange={(e) =>
-                        setAssignRiderMap((m) => ({ ...m, [order._id]: e.target.value }))
-                      }
-                      className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold"
-                    >
-                      <option value="">Select Rider...</option>
-                      {riders.map((r) => (
-                        <option key={r._id} value={r._id}>
-                          {r.name} ({r.riderProfile?.isOnline ? 'Online' : 'Offline'}) • COD{' '}
-                          {formatINR(r.riderProfile?.cashInHandPaise ?? 0)}
-                        </option>
-                      ))}
-                    </select>
-                    <button
-                      onClick={() => assignRider(order._id)}
-                      className="rounded-xl bg-saffron px-4 py-2 text-xs font-bold text-white"
-                    >
-                      {rider ? 'Reassign' : 'Assign Rider'}
-                    </button>
-                  </div>
-                ) : (
-                  <div className="text-xs font-semibold text-slate-500">
-                    {rider ? `Rider: ${rider.name}` : 'No rider assigned'}
-                  </div>
-                )}
-              </div>
-            );
-          })}
+                  {['ACCEPTED', 'PREPARING', 'READY_FOR_PICKUP'].includes(order.status) ? (
+                    <div className="flex items-center gap-2">
+                      <select
+                        value={assignRiderMap[order._id] || rider?._id || ''}
+                        onChange={(e) =>
+                          setAssignRiderMap((m) => ({ ...m, [order._id]: e.target.value }))
+                        }
+                        className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold"
+                      >
+                        <option value="">Select Rider...</option>
+                        {riders.map((r) => (
+                          <option key={r._id} value={r._id}>
+                            {r.name} ({r.riderProfile?.isOnline ? 'Online' : 'Offline'}) • COD{' '}
+                            {formatINR(r.riderProfile?.cashInHandPaise ?? 0)}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        onClick={() => assignRider(order._id)}
+                        className="rounded-xl bg-saffron px-4 py-2 text-xs font-bold text-white"
+                      >
+                        {rider ? 'Reassign' : 'Assign Rider'}
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="text-xs font-semibold text-slate-500">
+                      {rider ? `Rider: ${rider.name}` : 'No rider assigned'}
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          )}
         </div>
       )}
 
       {tab === 'riders' && (
         <div className="grid gap-4 md:grid-cols-2">
           {riders.map((r) => (
-            <div
-              key={r._id}
-              className="rounded-2xl bg-white p-5 border border-slate-200 space-y-3"
-            >
+            <div key={r._id} className="rounded-2xl bg-white p-5 border border-slate-200 space-y-3">
               <div className="flex items-center justify-between">
                 <div>
                   <h3 className="font-extrabold text-navy">{r.name}</h3>
                   <p className="text-xs text-slate-500">
-                    +91 {r.phone} • {r.riderProfile?.vehicleNumber} • {r.riderProfile?.totalDeliveries} deliveries
+                    +91 {r.phone} • {r.riderProfile?.vehicleNumber || r.riderProfile?.vehicleType} •{' '}
+                    {r.riderProfile?.totalDeliveries} deliveries
                   </p>
                 </div>
                 <span
@@ -334,15 +317,14 @@ export function CityManagerPanel() {
                 </div>
                 <p className="text-xs text-slate-500">{s.address}</p>
                 <p className="text-[11px] text-slate-400 mt-1">
-                  FSSAI: {s.fssaiNumber || 'Not provided'} • Payable: {formatINR(s.payableBalancePaise)}
+                  FSSAI: {s.fssaiNumber || 'Not provided'} • Payable:{' '}
+                  {formatINR(s.payableBalancePaise)}
                 </p>
               </div>
               <button
                 onClick={() => toggleStoreApproval(s)}
                 className={`rounded-xl px-3.5 py-2 text-xs font-bold ${
-                  s.isApproved
-                    ? 'bg-emerald-100 text-emerald-800'
-                    : 'bg-saffron text-white'
+                  s.isApproved ? 'bg-emerald-100 text-emerald-800' : 'bg-saffron text-white'
                 }`}
               >
                 {s.isApproved ? 'Approved' : 'Approve Store'}

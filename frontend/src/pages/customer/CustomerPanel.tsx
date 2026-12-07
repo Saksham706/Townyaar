@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useCallback } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   Search,
   Star,
@@ -21,10 +22,13 @@ import { Address, Category, Order, Store, StoreProduct } from '../../types';
 import { LeafletMapPicker } from '../../components/LeafletMapPicker';
 import { StatusBadge } from '../../components/StatusBadge';
 
-export function CustomerPanel({ onOpenAuth }: { onOpenAuth: () => void }) {
+export function CustomerPanel() {
   const {
     user,
+    cities,
     selectedCity,
+    platformConfig,
+    integrations,
     cartStore,
     cartItems,
     addToCart,
@@ -33,6 +37,7 @@ export function CustomerPanel({ onOpenAuth }: { onOpenAuth: () => void }) {
     socket,
     showToast,
   } = useApp();
+  const navigate = useNavigate();
 
   const [tab, setTab] = useState<'browse' | 'orders'>('browse');
   const [categories, setCategories] = useState<Category[]>([]);
@@ -48,13 +53,15 @@ export function CustomerPanel({ onOpenAuth }: { onOpenAuth: () => void }) {
   const [newAddrLabel, setNewAddrLabel] = useState('Home');
   const [newAddrText, setNewAddrText] = useState('');
   const [newAddrLandmark, setNewAddrLandmark] = useState('');
-  const [pinLat, setPinLat] = useState(29.3948);
-  const [pinLng, setPinLng] = useState(79.1265);
+  const [pinLat, setPinLat] = useState<number | null>(null);
+  const [pinLng, setPinLng] = useState<number | null>(null);
   const [customNote, setCustomNote] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<'cod' | 'upi_on_delivery' | 'online'>('cod');
   const [placingOrder, setPlacingOrder] = useState(false);
   const [orders, setOrders] = useState<Order[]>([]);
   const [reviewDraft, setReviewDraft] = useState<Record<string, { rating: number; comment: string }>>({});
+
+  const currency = platformConfig?.defaultCurrencySymbol || '₹';
 
   useEffect(() => {
     if (selectedCity) {
@@ -66,12 +73,15 @@ export function CustomerPanel({ onOpenAuth }: { onOpenAuth: () => void }) {
 
   useEffect(() => {
     apiFetch<{ categories: Category[] }>('/categories')
-      .then((d) => setCategories(d.categories))
-      .catch(() => {});
+      .then((d) => setCategories(d.categories.filter((c) => c.isActive)))
+      .catch(() => setCategories([]));
   }, []);
 
   const loadStores = useCallback(async () => {
-    if (!selectedCity) return;
+    if (!selectedCity) {
+      setStores([]);
+      return;
+    }
     const params = new URLSearchParams({ cityId: selectedCity._id });
     if (selectedCategory) params.set('categoryId', selectedCategory);
     if (search.trim()) params.set('search', search.trim());
@@ -117,7 +127,7 @@ export function CustomerPanel({ onOpenAuth }: { onOpenAuth: () => void }) {
       const d = await apiFetch<{ orders: Order[] }>('/orders');
       setOrders(d.orders);
     } catch {
-      // ignore if user switched role
+      setOrders([]);
     }
   }, [user]);
 
@@ -149,8 +159,8 @@ export function CustomerPanel({ onOpenAuth }: { onOpenAuth: () => void }) {
 
   const handleSaveAddress = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user) return onOpenAuth();
-    if (!selectedCity) return;
+    if (!user) return navigate('/login');
+    if (!selectedCity || pinLat === null || pinLng === null) return;
     try {
       const res = await apiFetch<{ address: Address }>('/addresses', {
         method: 'POST',
@@ -169,7 +179,7 @@ export function CustomerPanel({ onOpenAuth }: { onOpenAuth: () => void }) {
       setShowNewAddress(false);
       setNewAddrText('');
       setNewAddrLandmark('');
-      showToast('Delivery address saved');
+      showToast('Delivery address saved to MongoDB');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Failed to save address');
     }
@@ -177,33 +187,28 @@ export function CustomerPanel({ onOpenAuth }: { onOpenAuth: () => void }) {
 
   const itemsTotalPaise = cartItems.reduce((sum, i) => sum + i.unitPricePaise * i.quantity, 0);
   const deliveryFeePaise =
-    cartItems.length === 0
+    cartItems.length === 0 || !selectedCity
       ? 0
-      : selectedCity && itemsTotalPaise >= selectedCity.freeDeliveryAbovePaise
+      : itemsTotalPaise >= selectedCity.freeDeliveryAbovePaise
         ? 0
-        : selectedCity?.defaultDeliveryFeePaise ?? 2500;
+        : selectedCity.defaultDeliveryFeePaise;
   const grandTotalPaise = itemsTotalPaise + deliveryFeePaise;
 
   const handlePlaceOrder = async () => {
-    if (!user) return onOpenAuth();
+    if (!user) return navigate('/login');
     if (!cartStore || cartItems.length === 0) return;
 
     const chosenAddr = addresses.find((a) => a._id === selectedAddressId);
-    const deliveryAddress = chosenAddr
-      ? {
-          label: chosenAddr.label,
-          fullAddress: chosenAddr.fullAddress,
-          landmark: chosenAddr.landmark,
-          lat: chosenAddr.location.lat,
-          lng: chosenAddr.location.lng,
-        }
-      : {
-          label: 'Pinned Location',
-          fullAddress: `${selectedCity?.name || 'Ramnagar'} Town Center`,
-          landmark: 'Pinned on Map',
-          lat: pinLat,
-          lng: pinLng,
-        };
+    if (!chosenAddr) {
+      setShowNewAddress(true);
+      showToast('Please save a delivery address with map pin first');
+      return;
+    }
+
+    if (paymentMethod === 'online' && !integrations?.razorpayConfigured) {
+      showToast('Online payment is not configured on backend yet. Choose COD or Doorstep UPI.');
+      return;
+    }
 
     setPlacingOrder(true);
     try {
@@ -218,29 +223,21 @@ export function CustomerPanel({ onOpenAuth }: { onOpenAuth: () => void }) {
           })),
           customNote,
           paymentMethod,
-          deliveryAddress,
+          deliveryAddress: {
+            label: chosenAddr.label,
+            fullAddress: chosenAddr.fullAddress,
+            landmark: chosenAddr.landmark,
+            lat: chosenAddr.location.lat,
+            lng: chosenAddr.location.lng,
+          },
         }),
       });
 
-      let finalOrder = res.order;
-      if (paymentMethod === 'online') {
-        const verified = await apiFetch<{ order: Order }>(
-          `/orders/${res.order._id}/verify-payment`,
-          {
-            method: 'POST',
-            body: JSON.stringify({
-              razorpayPaymentId: `pay_sim_${Date.now()}`,
-            }),
-          }
-        );
-        finalOrder = verified.order;
-      }
-
       clearCart();
       setCustomNote('');
-      setOrders((prev) => [finalOrder, ...prev]);
+      setOrders((prev) => [res.order, ...prev]);
       setTab('orders');
-      showToast(`Order ${finalOrder.orderNumber} placed!`);
+      showToast(`Order ${res.order.orderNumber} placed!`);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Checkout failed');
     } finally {
@@ -275,16 +272,36 @@ export function CustomerPanel({ onOpenAuth }: { onOpenAuth: () => void }) {
     }
   };
 
+  if (cities.length === 0) {
+    return (
+      <div className="mx-auto max-w-2xl px-4 py-14">
+        <div className="rounded-2xl bg-white p-8 text-center border border-slate-200 shadow-xs space-y-3">
+          <MapPin className="w-10 h-10 text-saffron mx-auto" />
+          <h2 className="text-xl font-extrabold text-navy">No Cities Launched Yet</h2>
+          <p className="text-sm text-slate-600">
+            The MongoDB database currently has no active cities. Sign in as Super Admin to create your first city, categories, and stores.
+          </p>
+          <Link
+            to="/login"
+            className="inline-block rounded-xl bg-navy px-5 py-2.5 text-xs font-bold text-white"
+          >
+            Login / Initial Setup
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="mx-auto max-w-7xl px-4 py-6">
       {/* Top Customer Sub-Nav */}
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-extrabold text-navy">
-            {selectedCity ? `Explore ${selectedCity.name}` : 'TownYaar Local Marketplace'}
+            {selectedCity ? `Explore ${selectedCity.name}` : 'Local Marketplace'}
           </h1>
           <p className="text-sm text-slate-500">
-            Order from trusted neighborhood stores • Delivered by TownYaar riders
+            Order from local businesses • Delivered by {platformConfig?.brandName || 'TownYaar'} riders
           </p>
         </div>
 
@@ -312,13 +329,15 @@ export function CustomerPanel({ onOpenAuth }: { onOpenAuth: () => void }) {
         <div className="space-y-4">
           {!user ? (
             <div className="rounded-2xl bg-white p-8 text-center border border-slate-200">
-              <p className="text-sm text-slate-600 mb-3">Sign in with your mobile number to view your orders.</p>
-              <button
-                onClick={onOpenAuth}
-                className="rounded-xl bg-saffron px-5 py-2 text-sm font-bold text-white"
+              <p className="text-sm text-slate-600 mb-3">
+                Sign in with your mobile number to view your orders.
+              </p>
+              <Link
+                to="/login"
+                className="inline-block rounded-xl bg-saffron px-5 py-2 text-sm font-bold text-white"
               >
                 Login with OTP
-              </button>
+              </Link>
             </div>
           ) : orders.length === 0 ? (
             <div className="rounded-2xl bg-white p-8 text-center border border-slate-200">
@@ -358,21 +377,20 @@ export function CustomerPanel({ onOpenAuth }: { onOpenAuth: () => void }) {
                     </div>
                     <div className="text-right">
                       <div className="text-lg font-extrabold text-navy">
-                        {formatINR(order.pricing.grandTotalPaise)}
+                        {formatINR(order.pricing.grandTotalPaise, currency)}
                       </div>
                       <div className="text-[11px] text-slate-500">
-                        Items {formatINR(order.pricing.itemsTotalPaise)} + Delivery{' '}
-                        {formatINR(order.pricing.deliveryFeePaise)}
+                        Items {formatINR(order.pricing.itemsTotalPaise, currency)} + Delivery{' '}
+                        {formatINR(order.pricing.deliveryFeePaise, currency)}
                       </div>
                     </div>
                   </div>
 
-                  {/* Delivery OTP Card */}
                   {!['DELIVERED', 'CANCELLED', 'REJECTED'].includes(order.status) && (
                     <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-orange-50 border border-orange-200 px-4 py-3">
                       <div>
                         <p className="text-xs font-bold text-saffron uppercase">
-                          Share Delivery OTP with TownYaar Rider
+                          Share Delivery OTP with Rider
                         </p>
                         <p className="text-xs text-slate-600">
                           {riderObj
@@ -394,7 +412,9 @@ export function CustomerPanel({ onOpenAuth }: { onOpenAuth: () => void }) {
                           <span>
                             {item.quantity}x {item.name} ({item.variantLabel})
                           </span>
-                          <span className="font-semibold">{formatINR(item.lineTotalPaise)}</span>
+                          <span className="font-semibold">
+                            {formatINR(item.lineTotalPaise, currency)}
+                          </span>
                         </div>
                       ))}
                       {order.customNote && (
@@ -485,22 +505,19 @@ export function CustomerPanel({ onOpenAuth }: { onOpenAuth: () => void }) {
         </div>
       ) : (
         <div className="grid gap-6 lg:grid-cols-12">
-          {/* Left Column: Store Browser or Store Menu */}
+          {/* Left Column */}
           <div className="lg:col-span-8 space-y-5">
             {!activeStore ? (
               <>
-                {/* Search + Category Pills */}
-                <div className="flex flex-col sm:flex-row gap-3">
-                  <div className="relative flex-1">
-                    <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
-                    <input
-                      type="text"
-                      value={search}
-                      onChange={(e) => setSearch(e.target.value)}
-                      placeholder="Search grocery, restaurants, bakeries in town..."
-                      className="w-full rounded-xl border border-slate-200 bg-white pl-10 pr-4 py-2.5 text-sm outline-none focus:border-saffron"
-                    />
-                  </div>
+                <div className="relative">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
+                  <input
+                    type="text"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder={`Search stores in ${selectedCity?.name || 'your town'}...`}
+                    className="w-full rounded-xl border border-slate-200 bg-white pl-10 pr-4 py-2.5 text-sm outline-none focus:border-saffron"
+                  />
                 </div>
 
                 <div className="flex gap-2 overflow-x-auto pb-1">
@@ -529,11 +546,10 @@ export function CustomerPanel({ onOpenAuth }: { onOpenAuth: () => void }) {
                   ))}
                 </div>
 
-                {/* Store Cards */}
                 <div className="grid gap-4 sm:grid-cols-2">
                   {stores.length === 0 ? (
                     <div className="sm:col-span-2 rounded-2xl bg-white p-8 text-center border border-slate-200 text-sm text-slate-500">
-                      No approved stores in this city/category yet. Switch to Ramnagar or create one in the Store Owner panel!
+                      No approved stores found in {selectedCity?.name} for this filter.
                     </div>
                   ) : (
                     stores.map((store) => {
@@ -544,12 +560,21 @@ export function CustomerPanel({ onOpenAuth }: { onOpenAuth: () => void }) {
                           onClick={() => openStore(store)}
                           className="text-left rounded-2xl bg-white p-4 border border-slate-200 shadow-xs hover:border-saffron hover:shadow-md transition flex flex-col justify-between gap-3"
                         >
-                          <div>
+                          <div className="space-y-2">
+                            {store.imageUrl && (
+                              <img
+                                src={store.imageUrl}
+                                alt={store.name}
+                                className="h-32 w-full rounded-xl object-cover"
+                              />
+                            )}
                             <div className="flex items-start justify-between gap-2">
                               <div>
-                                <span className="inline-flex items-center gap-1 rounded-lg bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600 mb-1.5">
-                                  {cat?.icon} {cat?.name}
-                                </span>
+                                {cat && (
+                                  <span className="inline-flex items-center gap-1 rounded-lg bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600 mb-1.5">
+                                    {cat.icon} {cat.name}
+                                  </span>
+                                )}
                                 <h3 className="font-extrabold text-navy text-base">{store.name}</h3>
                               </div>
                               <span
@@ -562,7 +587,7 @@ export function CustomerPanel({ onOpenAuth }: { onOpenAuth: () => void }) {
                                 {store.isOpen ? 'OPEN' : 'CLOSED'}
                               </span>
                             </div>
-                            <p className="text-xs text-slate-500 mt-1 line-clamp-2">
+                            <p className="text-xs text-slate-500 line-clamp-2">
                               {store.description}
                             </p>
                           </div>
@@ -574,7 +599,7 @@ export function CustomerPanel({ onOpenAuth }: { onOpenAuth: () => void }) {
                             </span>
                             <span className="flex items-center gap-1">
                               <Clock className="w-3.5 h-3.5 text-slate-400" />
-                              {store.avgPrepMinutes + 12} mins
+                              ~{store.avgPrepMinutes} min prep
                             </span>
                             <span className="flex items-center gap-1">
                               <MapPin className="w-3.5 h-3.5 text-saffron" />
@@ -590,7 +615,6 @@ export function CustomerPanel({ onOpenAuth }: { onOpenAuth: () => void }) {
                 </div>
               </>
             ) : (
-              /* Active Store Products */
               <div className="space-y-4">
                 <div className="rounded-2xl bg-white p-4 border border-slate-200 flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-3">
@@ -611,125 +635,143 @@ export function CustomerPanel({ onOpenAuth }: { onOpenAuth: () => void }) {
                   </div>
                 </div>
 
-                <div className="grid gap-3 sm:grid-cols-2">
-                  {products.map((prod) => {
-                    const chosenVariantId =
-                      selectedVariantMap[prod._id] || prod.variants[0]?._id;
-                    const variant =
-                      prod.variants.find((v) => v._id === chosenVariantId) || prod.variants[0];
-                    if (!variant) return null;
+                {products.length === 0 ? (
+                  <div className="rounded-2xl bg-white p-8 text-center border border-slate-200 text-sm text-slate-500">
+                    This store has not added products yet.
+                  </div>
+                ) : (
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    {products.map((prod) => {
+                      const chosenVariantId =
+                        selectedVariantMap[prod._id] || prod.variants[0]?._id;
+                      const variant =
+                        prod.variants.find((v) => v._id === chosenVariantId) || prod.variants[0];
+                      if (!variant) return null;
 
-                    const inCart = cartItems.find(
-                      (c) => c.storeProductId === prod._id && c.variantId === variant._id
-                    );
+                      const inCart = cartItems.find(
+                        (c) => c.storeProductId === prod._id && c.variantId === variant._id
+                      );
 
-                    return (
-                      <div
-                        key={prod._id}
-                        className={`rounded-2xl bg-white p-4 border border-slate-200 flex flex-col justify-between gap-3 ${
-                          !prod.isAvailable ? 'opacity-60' : ''
-                        }`}
-                      >
-                        <div>
-                          <div className="flex items-start justify-between gap-2">
-                            <div>
-                              <span className="text-[11px] font-semibold text-slate-400 uppercase">
-                                {prod.brand}
-                              </span>
-                              <h4 className="font-bold text-navy text-sm">{prod.name}</h4>
-                            </div>
-                            {!prod.isAvailable && (
-                              <span className="rounded-md bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-700">
-                                OUT OF STOCK
-                              </span>
+                      return (
+                        <div
+                          key={prod._id}
+                          className={`rounded-2xl bg-white p-4 border border-slate-200 flex flex-col justify-between gap-3 ${
+                            !prod.isAvailable ? 'opacity-60' : ''
+                          }`}
+                        >
+                          <div className="flex gap-3">
+                            {prod.imageUrl && (
+                              <img
+                                src={prod.imageUrl}
+                                alt={prod.name}
+                                className="h-16 w-16 rounded-xl object-cover shrink-0 border border-slate-100"
+                              />
                             )}
-                          </div>
-                          {prod.description && (
-                            <p className="text-xs text-slate-500 mt-1">{prod.description}</p>
-                          )}
-                        </div>
-
-                        <div className="space-y-2.5">
-                          {prod.variants.length > 1 ? (
-                            <select
-                              value={variant._id}
-                              onChange={(e) =>
-                                setSelectedVariantMap((m) => ({ ...m, [prod._id]: e.target.value }))
-                              }
-                              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700"
-                            >
-                              {prod.variants.map((v) => (
-                                <option key={v._id} value={v._id}>
-                                  {v.label} — {formatINR(v.pricePaise)}
-                                </option>
-                              ))}
-                            </select>
-                          ) : (
-                            <div className="text-xs font-medium text-slate-500">{variant.label}</div>
-                          )}
-
-                          <div className="flex items-center justify-between">
-                            <div>
-                              <span className="text-base font-extrabold text-navy">
-                                {formatINR(variant.pricePaise)}
-                              </span>
-                              {variant.mrpPaise > variant.pricePaise && (
-                                <span className="ml-1.5 text-xs text-slate-400 line-through">
-                                  {formatINR(variant.mrpPaise)}
-                                </span>
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-start justify-between gap-2">
+                                <div>
+                                  <span className="text-[11px] font-semibold text-slate-400 uppercase">
+                                    {prod.brand}
+                                  </span>
+                                  <h4 className="font-bold text-navy text-sm">{prod.name}</h4>
+                                </div>
+                                {!prod.isAvailable && (
+                                  <span className="rounded-md bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-700">
+                                    OUT OF STOCK
+                                  </span>
+                                )}
+                              </div>
+                              {prod.description && (
+                                <p className="text-xs text-slate-500 mt-1">{prod.description}</p>
                               )}
                             </div>
+                          </div>
 
-                            {!prod.isAvailable || !activeStore.isOpen ? (
-                              <span className="text-xs font-semibold text-slate-400">
-                                Unavailable
-                              </span>
-                            ) : inCart ? (
-                              <div className="flex items-center gap-2 rounded-xl bg-navy px-2 py-1 text-white">
-                                <button
-                                  onClick={() => updateCartQty(prod._id, variant._id, -1)}
-                                  className="p-1 hover:text-saffron"
-                                >
-                                  <Minus className="w-3.5 h-3.5" />
-                                </button>
-                                <span className="text-xs font-bold min-w-4 text-center">
-                                  {inCart.quantity}
-                                </span>
-                                <button
-                                  onClick={() => updateCartQty(prod._id, variant._id, 1)}
-                                  className="p-1 hover:text-saffron"
-                                >
-                                  <Plus className="w-3.5 h-3.5" />
-                                </button>
-                              </div>
-                            ) : (
-                              <button
-                                onClick={() =>
-                                  addToCart(activeStore, {
-                                    storeProductId: prod._id,
-                                    variantId: variant._id,
-                                    name: prod.name,
-                                    variantLabel: variant.label,
-                                    unitPricePaise: variant.pricePaise,
-                                    imageUrl: prod.imageUrl,
-                                  })
+                          <div className="space-y-2.5">
+                            {prod.variants.length > 1 ? (
+                              <select
+                                value={variant._id}
+                                onChange={(e) =>
+                                  setSelectedVariantMap((m) => ({
+                                    ...m,
+                                    [prod._id]: e.target.value,
+                                  }))
                                 }
-                                className="rounded-xl bg-saffron px-3.5 py-1.5 text-xs font-bold text-white hover:opacity-95"
+                                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700"
                               >
-                                + Add
-                              </button>
+                                {prod.variants.map((v) => (
+                                  <option key={v._id} value={v._id}>
+                                    {v.label} — {formatINR(v.pricePaise, currency)}
+                                  </option>
+                                ))}
+                              </select>
+                            ) : (
+                              <div className="text-xs font-medium text-slate-500">{variant.label}</div>
                             )}
+
+                            <div className="flex items-center justify-between">
+                              <div>
+                                <span className="text-base font-extrabold text-navy">
+                                  {formatINR(variant.pricePaise, currency)}
+                                </span>
+                                {variant.mrpPaise > variant.pricePaise && (
+                                  <span className="ml-1.5 text-xs text-slate-400 line-through">
+                                    {formatINR(variant.mrpPaise, currency)}
+                                  </span>
+                                )}
+                              </div>
+
+                              {!prod.isAvailable || !activeStore.isOpen ? (
+                                <span className="text-xs font-semibold text-slate-400">
+                                  Unavailable
+                                </span>
+                              ) : inCart ? (
+                                <div className="flex items-center gap-2 rounded-xl bg-navy px-2 py-1 text-white">
+                                  <button
+                                    onClick={() => updateCartQty(prod._id, variant._id, -1)}
+                                    className="p-1 hover:text-saffron"
+                                  >
+                                    <Minus className="w-3.5 h-3.5" />
+                                  </button>
+                                  <span className="text-xs font-bold min-w-4 text-center">
+                                    {inCart.quantity}
+                                  </span>
+                                  <button
+                                    onClick={() => updateCartQty(prod._id, variant._id, 1)}
+                                    className="p-1 hover:text-saffron"
+                                  >
+                                    <Plus className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  onClick={() =>
+                                    addToCart(activeStore, {
+                                      storeProductId: prod._id,
+                                      variantId: variant._id,
+                                      name: prod.name,
+                                      variantLabel: variant.label,
+                                      unitPricePaise: variant.pricePaise,
+                                      imageUrl: prod.imageUrl,
+                                    })
+                                  }
+                                  className="rounded-xl bg-saffron px-3.5 py-1.5 text-xs font-bold text-white hover:opacity-95"
+                                >
+                                  + Add
+                                </button>
+                              )}
+                            </div>
                           </div>
                         </div>
-                      </div>
-                    );
-                  })}
-                </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             )}
           </div>
 
-          {/* Right Column: Single-Store Cart + Address + Checkout */}
+          {/* Right Column: Cart */}
           <div className="lg:col-span-4 space-y-4">
             <div className="rounded-2xl bg-white p-5 border border-slate-200 shadow-xs space-y-4 sticky top-20">
               <div className="flex items-center justify-between border-b border-slate-100 pb-3">
@@ -766,7 +808,7 @@ export function CustomerPanel({ onOpenAuth }: { onOpenAuth: () => void }) {
                         <div className="min-w-0 flex-1">
                           <p className="font-semibold text-slate-800 truncate">{item.name}</p>
                           <p className="text-slate-400">
-                            {item.variantLabel} • {formatINR(item.unitPricePaise)}
+                            {item.variantLabel} • {formatINR(item.unitPricePaise, currency)}
                           </p>
                         </div>
                         <div className="flex items-center gap-1.5 rounded-lg border border-slate-200 px-1.5 py-0.5">
@@ -783,30 +825,28 @@ export function CustomerPanel({ onOpenAuth }: { onOpenAuth: () => void }) {
                           </button>
                         </div>
                         <span className="font-bold text-navy w-14 text-right">
-                          {formatINR(item.unitPricePaise * item.quantity)}
+                          {formatINR(item.unitPricePaise * item.quantity, currency)}
                         </span>
                       </div>
                     ))}
                   </div>
 
-                  {/* Custom Note Fallback */}
                   <div>
                     <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                      Can&apos;t find something? Add note for shop
+                      Additional note for shop
                     </label>
                     <input
                       type="text"
                       value={customNote}
                       onChange={(e) => setCustomNote(e.target.value)}
-                      placeholder="e.g. Call me if Amul Gold is out of stock"
+                      placeholder="Optional delivery or item substitution note"
                       className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs outline-none focus:border-saffron"
                     />
                   </div>
 
-                  {/* Address Picker */}
                   <div className="space-y-2 pt-2 border-t border-slate-100">
                     <div className="flex items-center justify-between">
-                      <span className="text-xs font-bold text-navy">Delivery Location</span>
+                      <span className="text-xs font-bold text-navy">Delivery Address</span>
                       <button
                         type="button"
                         onClick={() => setShowNewAddress(!showNewAddress)}
@@ -830,67 +870,87 @@ export function CustomerPanel({ onOpenAuth }: { onOpenAuth: () => void }) {
                       </select>
                     )}
 
-                    {(showNewAddress || addresses.length === 0) && (
-                      <form onSubmit={handleSaveAddress} className="space-y-2 rounded-xl bg-slate-50 p-3 border border-slate-200">
-                        <LeafletMapPicker
-                          lat={pinLat}
-                          lng={pinLng}
-                          onChange={(lat, lng) => {
-                            setPinLat(lat);
-                            setPinLng(lng);
-                          }}
-                          height="160px"
-                        />
-                        <div className="grid grid-cols-3 gap-2">
-                          <input
-                            type="text"
-                            value={newAddrLabel}
-                            onChange={(e) => setNewAddrLabel(e.target.value)}
-                            placeholder="Label"
-                            className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs"
-                          />
-                          <input
-                            type="text"
-                            value={newAddrLandmark}
-                            onChange={(e) => setNewAddrLandmark(e.target.value)}
-                            placeholder="Landmark"
-                            className="col-span-2 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs"
-                          />
-                        </div>
-                        <input
-                          type="text"
-                          required
-                          value={newAddrText}
-                          onChange={(e) => setNewAddrText(e.target.value)}
-                          placeholder="Full address (House no, Street, Colony)"
-                          className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
-                        />
-                        <button
-                          type="submit"
-                          className="w-full rounded-lg bg-navy py-1.5 text-xs font-bold text-white"
+                    {(showNewAddress || addresses.length === 0) &&
+                      pinLat !== null &&
+                      pinLng !== null && (
+                        <form
+                          onSubmit={handleSaveAddress}
+                          className="space-y-2 rounded-xl bg-slate-50 p-3 border border-slate-200"
                         >
-                          Save Pinned Address
-                        </button>
-                      </form>
-                    )}
+                          <LeafletMapPicker
+                            lat={pinLat}
+                            lng={pinLng}
+                            onChange={(lat, lng) => {
+                              setPinLat(lat);
+                              setPinLng(lng);
+                            }}
+                            height="160px"
+                          />
+                          <div className="grid grid-cols-3 gap-2">
+                            <input
+                              type="text"
+                              value={newAddrLabel}
+                              onChange={(e) => setNewAddrLabel(e.target.value)}
+                              placeholder="Label"
+                              className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs"
+                            />
+                            <input
+                              type="text"
+                              value={newAddrLandmark}
+                              onChange={(e) => setNewAddrLandmark(e.target.value)}
+                              placeholder="Landmark"
+                              className="col-span-2 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs"
+                            />
+                          </div>
+                          <input
+                            type="text"
+                            required
+                            value={newAddrText}
+                            onChange={(e) => setNewAddrText(e.target.value)}
+                            placeholder="Full address (House no, Street, Colony)"
+                            className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
+                          />
+                          <button
+                            type="submit"
+                            className="w-full rounded-lg bg-navy py-1.5 text-xs font-bold text-white"
+                          >
+                            Save Pinned Address
+                          </button>
+                        </form>
+                      )}
                   </div>
 
-                  {/* Payment Method */}
                   <div className="space-y-1.5 pt-2 border-t border-slate-100">
                     <span className="text-xs font-bold text-navy">Payment Method</span>
                     <div className="grid grid-cols-3 gap-1.5">
                       {[
-                        { id: 'cod', label: 'Cash (COD)', icon: Banknote },
-                        { id: 'upi_on_delivery', label: 'Doorstep UPI', icon: QrCode },
-                        { id: 'online', label: 'Pay Online', icon: CreditCard },
+                        { id: 'cod', label: 'Cash (COD)', icon: Banknote, enabled: true },
+                        {
+                          id: 'upi_on_delivery',
+                          label: 'Doorstep UPI',
+                          icon: QrCode,
+                          enabled: Boolean(platformConfig?.upiId),
+                        },
+                        {
+                          id: 'online',
+                          label: 'Pay Online',
+                          icon: CreditCard,
+                          enabled: Boolean(integrations?.razorpayConfigured),
+                        },
                       ].map((m) => {
                         const Icon = m.icon;
                         return (
                           <button
                             key={m.id}
                             type="button"
+                            disabled={!m.enabled}
+                            title={
+                              m.enabled
+                                ? m.label
+                                : `${m.label} requires configuration in Super Admin / .env`
+                            }
                             onClick={() => setPaymentMethod(m.id as typeof paymentMethod)}
-                            className={`flex flex-col items-center gap-1 rounded-xl border p-2 text-[11px] font-semibold transition ${
+                            className={`flex flex-col items-center gap-1 rounded-xl border p-2 text-[11px] font-semibold transition disabled:opacity-40 ${
                               paymentMethod === m.id
                                 ? 'border-saffron bg-orange-50 text-saffron'
                                 : 'border-slate-200 text-slate-600'
@@ -904,11 +964,10 @@ export function CustomerPanel({ onOpenAuth }: { onOpenAuth: () => void }) {
                     </div>
                   </div>
 
-                  {/* Bill Breakdown */}
                   <div className="space-y-1 pt-2 border-t border-slate-100 text-xs">
                     <div className="flex justify-between text-slate-600">
                       <span>Items Total</span>
-                      <span>{formatINR(itemsTotalPaise)}</span>
+                      <span>{formatINR(itemsTotalPaise, currency)}</span>
                     </div>
                     <div className="flex justify-between text-slate-600">
                       <span>Delivery Fee</span>
@@ -916,18 +975,19 @@ export function CustomerPanel({ onOpenAuth }: { onOpenAuth: () => void }) {
                         {deliveryFeePaise === 0 ? (
                           <span className="text-forest font-bold">FREE</span>
                         ) : (
-                          formatINR(deliveryFeePaise)
+                          formatINR(deliveryFeePaise, currency)
                         )}
                       </span>
                     </div>
                     {selectedCity && deliveryFeePaise > 0 && (
                       <p className="text-[11px] text-forest">
-                        Add {formatINR(selectedCity.freeDeliveryAbovePaise - itemsTotalPaise)} more for FREE delivery
+                        Add {formatINR(selectedCity.freeDeliveryAbovePaise - itemsTotalPaise, currency)}{' '}
+                        more for FREE delivery
                       </p>
                     )}
                     <div className="flex justify-between font-extrabold text-navy text-sm pt-1.5 border-t border-slate-100">
                       <span>To Pay</span>
-                      <span>{formatINR(grandTotalPaise)}</span>
+                      <span>{formatINR(grandTotalPaise, currency)}</span>
                     </div>
                   </div>
 
@@ -939,7 +999,7 @@ export function CustomerPanel({ onOpenAuth }: { onOpenAuth: () => void }) {
                     {placingOrder
                       ? 'Placing Order...'
                       : user
-                        ? `Place Order • ${formatINR(grandTotalPaise)}`
+                        ? `Place Order • ${formatINR(grandTotalPaise, currency)}`
                         : 'Login with OTP to Place Order'}
                   </button>
                 </>

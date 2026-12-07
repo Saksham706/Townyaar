@@ -1,0 +1,288 @@
+import React, { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { Phone, ShieldCheck, ArrowRight } from 'lucide-react';
+import { apiFetch } from '../../api/client';
+import { getRoleHomePath, useApp } from '../../context/AppContext';
+import { User, UserRole } from '../../types';
+
+export function LoginPage() {
+  const { cities, selectedCity, loginWithTokens, platformConfig, showToast } = useApp();
+  const navigate = useNavigate();
+
+  const [phone, setPhone] = useState('');
+  const [otp, setOtp] = useState('');
+  const [name, setName] = useState('');
+  const [cityId, setCityId] = useState(selectedCity?._id || '');
+  const [role, setRole] = useState<UserRole>('customer');
+  const [vehicleType, setVehicleType] = useState<'bike' | 'scooter' | 'cycle' | 'ev'>('bike');
+  const [vehicleNumber, setVehicleNumber] = useState('');
+
+  const [step, setStep] = useState<'phone' | 'otp'>('phone');
+  const [isExistingUser, setIsExistingUser] = useState(false);
+  const [existingRole, setExistingRole] = useState<string | null>(null);
+  const [canBootstrapSuperAdmin, setCanBootstrapSuperAdmin] = useState(false);
+  const [devOtp, setDevOtp] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  const handleSendOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setBusy(true);
+    try {
+      const res = await apiFetch<{
+        message: string;
+        isExistingUser: boolean;
+        existingRole: string | null;
+        canBootstrapSuperAdmin: boolean;
+        devOtp?: string;
+      }>('/auth/send-otp', {
+        method: 'POST',
+        body: JSON.stringify({ phone }),
+      });
+
+      setIsExistingUser(res.isExistingUser);
+      setExistingRole(res.existingRole);
+      setCanBootstrapSuperAdmin(res.canBootstrapSuperAdmin);
+      if (res.canBootstrapSuperAdmin && !res.isExistingUser) {
+        setRole('super_admin');
+      }
+      setDevOtp(res.devOtp || null);
+      setStep('otp');
+      showToast('OTP generated & sent to your mobile');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to send OTP');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleVerifyOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setBusy(true);
+    try {
+      const payload: Record<string, unknown> = { phone, otp };
+      if (!isExistingUser) {
+        payload.name = name.trim();
+        payload.role = role;
+        if (cityId || selectedCity?._id) {
+          payload.cityId = cityId || selectedCity?._id;
+        }
+        if (role === 'delivery_partner') {
+          payload.vehicleType = vehicleType;
+          payload.vehicleNumber = vehicleNumber;
+        }
+      }
+
+      const res = await apiFetch<{ user: User; accessToken: string; refreshToken: string }>(
+        '/auth/verify-otp',
+        {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        }
+      );
+
+      loginWithTokens(res.user, res.accessToken, res.refreshToken);
+      showToast(`Welcome, ${res.user.name}!`);
+      navigate(getRoleHomePath(res.user.role), { replace: true });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Invalid or expired OTP');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="mx-auto max-w-md px-4 py-12">
+      <div className="rounded-2xl bg-white p-7 border border-slate-200 shadow-lg space-y-5">
+        <div className="text-center space-y-1">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-navy text-white font-black text-lg">
+            <span className="text-saffron">T</span>Y
+          </div>
+          <h1 className="text-xl font-extrabold text-navy">
+            {platformConfig?.brandName || 'TownYaar'} Sign In
+          </h1>
+          <p className="text-xs text-slate-500">
+            Role-based Mobile OTP Authentication • Connected to MongoDB
+          </p>
+        </div>
+
+        {error && (
+          <div className="rounded-xl bg-rose-50 border border-rose-200 px-3 py-2 text-xs text-rose-700">
+            {error}
+          </div>
+        )}
+
+        {step === 'phone' ? (
+          <form onSubmit={handleSendOtp} className="space-y-4">
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                10-Digit Mobile Number
+              </label>
+              <div className="flex items-center rounded-xl border border-slate-300 px-3 py-2.5 focus-within:border-saffron">
+                <Phone className="w-4 h-4 text-slate-400 mr-2" />
+                <span className="text-sm font-semibold text-slate-500 mr-2">+91</span>
+                <input
+                  type="tel"
+                  maxLength={10}
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value.replace(/\D/g, ''))}
+                  placeholder="Enter mobile number"
+                  className="w-full text-sm outline-none"
+                  required
+                />
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={busy || phone.length !== 10}
+              className="w-full flex items-center justify-center gap-2 rounded-xl bg-navy py-3 text-sm font-bold text-white hover:bg-slate-800 disabled:opacity-50"
+            >
+              <span>{busy ? 'Sending OTP...' : 'Continue with OTP'}</span>
+              <ArrowRight className="w-4 h-4" />
+            </button>
+          </form>
+        ) : (
+          <form onSubmit={handleVerifyOtp} className="space-y-4">
+            <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 text-xs space-y-1">
+              <div className="font-bold text-navy">
+                {isExistingUser
+                  ? `Existing Account (${existingRole?.replace('_', ' ').toUpperCase()})`
+                  : 'New Mobile Number — Complete Registration'}
+              </div>
+              <div className="text-slate-500">Mobile: +91 {phone}</div>
+            </div>
+
+            {devOtp && (
+              <div className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-xs text-amber-900">
+                SMS Gateway Echo (Dev): Your MongoDB OTP is{' '}
+                <span className="font-black text-sm tracking-wider">{devOtp}</span>
+              </div>
+            )}
+
+            {!isExistingUser && (
+              <div className="space-y-3">
+                {canBootstrapSuperAdmin && (
+                  <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3 text-xs text-emerald-900 flex items-start gap-2">
+                    <ShieldCheck className="w-4 h-4 text-forest shrink-0 mt-0.5" />
+                    <span>
+                      No Super Admin exists in MongoDB yet. You can register as the initial{' '}
+                      <strong>Super Admin</strong> to set up Cities, Categories &amp; Staff.
+                    </span>
+                  </div>
+                )}
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Full Name</label>
+                  <input
+                    required
+                    type="text"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="Enter your full name"
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-saffron"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Account Role</label>
+                  <select
+                    value={role}
+                    onChange={(e) => setRole(e.target.value as UserRole)}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold bg-white outline-none focus:border-saffron"
+                  >
+                    {canBootstrapSuperAdmin && (
+                      <option value="super_admin">Super Admin (Initial Platform Setup)</option>
+                    )}
+                    <option value="customer">Customer (Browse &amp; Order)</option>
+                    <option value="store_owner">Store Owner (Manage Shops &amp; Orders)</option>
+                    <option value="delivery_partner">Delivery Partner (Deliver Orders)</option>
+                  </select>
+                </div>
+
+                {cities.length > 0 && (
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">City</label>
+                    <select
+                      value={cityId || selectedCity?._id || ''}
+                      onChange={(e) => setCityId(e.target.value)}
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
+                    >
+                      {cities.map((c) => (
+                        <option key={c._id} value={c._id}>
+                          {c.name}, {c.state}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                {role === 'delivery_partner' && (
+                  <div className="grid grid-cols-2 gap-2">
+                    <select
+                      value={vehicleType}
+                      onChange={(e) =>
+                        setVehicleType(e.target.value as 'bike' | 'scooter' | 'cycle' | 'ev')
+                      }
+                      className="rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold bg-white"
+                    >
+                      <option value="bike">Bike</option>
+                      <option value="scooter">Scooter</option>
+                      <option value="ev">EV</option>
+                      <option value="cycle">Cycle</option>
+                    </select>
+                    <input
+                      type="text"
+                      value={vehicleNumber}
+                      onChange={(e) => setVehicleNumber(e.target.value)}
+                      placeholder="Vehicle No."
+                      className="rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                Enter 4-Digit OTP
+              </label>
+              <input
+                required
+                type="text"
+                maxLength={4}
+                value={otp}
+                onChange={(e) => setOtp(e.target.value.replace(/\D/g, ''))}
+                placeholder="4-digit OTP"
+                className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-center tracking-widest font-bold text-lg outline-none focus:border-saffron"
+              />
+            </div>
+
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setStep('phone');
+                  setOtp('');
+                  setError('');
+                }}
+                className="flex-1 rounded-xl border border-slate-200 py-2.5 text-xs font-bold text-slate-600"
+              >
+                Back
+              </button>
+              <button
+                type="submit"
+                disabled={busy || otp.length !== 4}
+                className="flex-1 rounded-xl bg-saffron py-2.5 text-xs font-bold text-white hover:opacity-95 disabled:opacity-50"
+              >
+                {busy ? 'Verifying...' : 'Verify & Continue'}
+              </button>
+            </div>
+          </form>
+        )}
+      </div>
+    </div>
+  );
+}

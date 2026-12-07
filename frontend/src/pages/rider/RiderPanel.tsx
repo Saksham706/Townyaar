@@ -15,12 +15,12 @@ import { LedgerEntry, Order } from '../../types';
 import { StatusBadge } from '../../components/StatusBadge';
 
 export function RiderPanel() {
-  const { user, demoLogin, refreshUser, socket, showToast } = useApp();
+  const { user, platformConfig, refreshUser, socket, showToast } = useApp();
   const [tab, setTab] = useState<'active' | 'available' | 'ledger'>('active');
   const [myOrders, setMyOrders] = useState<Order[]>([]);
   const [availableOrders, setAvailableOrders] = useState<Order[]>([]);
   const [cashInHandPaise, setCashInHandPaise] = useState(0);
-  const [cashLimitPaise, setCashLimitPaise] = useState(200000);
+  const [cashLimitPaise, setCashLimitPaise] = useState(0);
   const [codBlocked, setCodBlocked] = useState(false);
   const [ledger, setLedger] = useState<LedgerEntry[]>([]);
   const [pickupOtpMap, setPickupOtpMap] = useState<Record<string, string>>({});
@@ -29,10 +29,7 @@ export function RiderPanel() {
     Record<string, 'cash' | 'upi_doorstep'>
   >({});
 
-  const isAllowed = user && user.role === 'delivery_partner';
-
   const loadRiderData = useCallback(async () => {
-    if (!isAllowed) return;
     const [myRes, availRes, ledgerRes] = await Promise.all([
       apiFetch<{ orders: Order[] }>('/orders'),
       apiFetch<{
@@ -49,14 +46,14 @@ export function RiderPanel() {
     setCashLimitPaise(availRes.cashLimitPaise);
     setCodBlocked(availRes.codBlocked);
     setLedger(ledgerRes.entries);
-  }, [isAllowed]);
+  }, []);
 
   useEffect(() => {
     loadRiderData().catch(() => {});
   }, [loadRiderData]);
 
   useEffect(() => {
-    if (!socket || !isAllowed) return;
+    if (!socket) return;
     const refresh = () => loadRiderData();
     socket.on('order:updated', refresh);
     socket.on('rider:assigned', refresh);
@@ -64,27 +61,9 @@ export function RiderPanel() {
       socket.off('order:updated', refresh);
       socket.off('rider:assigned', refresh);
     };
-  }, [socket, isAllowed, loadRiderData]);
+  }, [socket, loadRiderData]);
 
-  if (!isAllowed) {
-    return (
-      <div className="mx-auto max-w-xl px-4 py-12">
-        <div className="rounded-2xl bg-white p-8 text-center border border-slate-200 shadow-xs space-y-4">
-          <Bike className="w-12 h-12 text-saffron mx-auto" />
-          <h2 className="text-xl font-extrabold text-navy">TownYaar Delivery Partner Panel</h2>
-          <p className="text-sm text-slate-600">
-            Accept city trips, verify Pickup &amp; Delivery OTPs, collect COD Cash or Doorstep UPI QR, and track your Cash-in-Hand limit.
-          </p>
-          <button
-            onClick={() => demoLogin('delivery_partner')}
-            className="rounded-xl bg-saffron px-5 py-2.5 text-sm font-bold text-white"
-          >
-            Login as Demo Rider (Vikram Rawat — Ramnagar)
-          </button>
-        </div>
-      </div>
-    );
-  }
+  if (!user) return null;
 
   const isOnline = user.riderProfile?.isOnline ?? false;
   const earningsBalancePaise = user.riderProfile?.earningsBalancePaise ?? 0;
@@ -144,11 +123,11 @@ export function RiderPanel() {
     }
   };
 
-  const cashPercent = Math.min(100, Math.round((cashInHandPaise / Math.max(1, cashLimitPaise)) * 100));
+  const cashPercent =
+    cashLimitPaise > 0 ? Math.min(100, Math.round((cashInHandPaise / cashLimitPaise) * 100)) : 0;
 
   return (
     <div className="mx-auto max-w-4xl px-4 py-6 space-y-5">
-      {/* Rider Status & COD Limit Bar */}
       <div className="rounded-2xl bg-white p-5 border border-slate-200 shadow-xs space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
@@ -158,7 +137,8 @@ export function RiderPanel() {
             <div>
               <h1 className="text-lg font-extrabold text-navy">{user.name}</h1>
               <p className="text-xs text-slate-500">
-                {user.riderProfile?.vehicleNumber || 'TownYaar Rider'} • {totalDeliveries} deliveries completed
+                {user.riderProfile?.vehicleNumber || user.riderProfile?.vehicleType || 'Delivery Partner'} •{' '}
+                {totalDeliveries} deliveries completed
               </p>
             </div>
           </div>
@@ -188,7 +168,7 @@ export function RiderPanel() {
           >
             <div className="flex items-center justify-between text-xs font-bold">
               <span className={codBlocked ? 'text-rose-700' : 'text-amber-800'}>
-                COD Cash-in-Hand (Owed to TownYaar)
+                COD Cash-in-Hand
               </span>
               <span>
                 {formatINR(cashInHandPaise)} / {formatINR(cashLimitPaise)}
@@ -210,7 +190,6 @@ export function RiderPanel() {
         </div>
       </div>
 
-      {/* Tabs */}
       <div className="flex gap-2">
         {[
           { id: 'active', label: `My Assigned Trips (${myOrders.length})` },
@@ -282,13 +261,13 @@ export function RiderPanel() {
         <div className="space-y-4">
           {myOrders.length === 0 ? (
             <div className="rounded-2xl bg-white p-8 text-center border border-slate-200 text-sm text-slate-500">
-              No assigned trips yet. Check &quot;Open City Queue&quot; or wait for City Manager dispatch.
+              No assigned trips yet. Check &quot;Open City Queue&quot; or wait for dispatch.
             </div>
           ) : (
             myOrders.map((order) => {
               const store = typeof order.storeId === 'object' ? order.storeId : null;
               const cust = typeof order.customerId === 'object' ? order.customerId : null;
-              const [sLng, sLat] = store?.location?.coordinates || [79.1265, 29.3948];
+              const coords = store?.location?.coordinates;
               const collectionMode =
                 collectionModeMap[order._id] ||
                 (order.paymentMethod === 'upi_on_delivery' ? 'upi_doorstep' : 'cash');
@@ -305,7 +284,13 @@ export function RiderPanel() {
                         <StatusBadge status={order.status} />
                       </div>
                       <p className="text-xs text-slate-500 mt-1">
-                        Collect: <span className="font-bold text-navy">{order.paymentStatus === 'paid' ? 'PREPAID (₹0)' : formatINR(order.pricing.grandTotalPaise)}</span> • Your payout: {formatINR(order.pricing.riderPayoutPaise)}
+                        Collect:{' '}
+                        <span className="font-bold text-navy">
+                          {order.paymentStatus === 'paid'
+                            ? 'PREPAID (₹0)'
+                            : formatINR(order.pricing.grandTotalPaise)}
+                        </span>{' '}
+                        • Your payout: {formatINR(order.pricing.riderPayoutPaise)}
                       </p>
                     </div>
                   </div>
@@ -317,14 +302,16 @@ export function RiderPanel() {
                       </div>
                       <p className="font-semibold">{store?.name}</p>
                       <p className="text-slate-500">{store?.address}</p>
-                      <a
-                        href={`https://www.google.com/maps/search/?api=1&query=${sLat},${sLng}`}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1 text-saffron font-bold pt-1"
-                      >
-                        <Navigation className="w-3 h-3" /> Open Store in Maps
-                      </a>
+                      {coords && (
+                        <a
+                          href={`https://www.google.com/maps/search/?api=1&query=${coords[1]},${coords[0]}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 text-saffron font-bold pt-1"
+                        >
+                          <Navigation className="w-3 h-3" /> Open Store in Maps
+                        </a>
+                      )}
                     </div>
 
                     <div className="rounded-xl bg-slate-50 p-3 space-y-1">
@@ -346,11 +333,10 @@ export function RiderPanel() {
                     </div>
                   </div>
 
-                  {/* Step 1: Pickup OTP */}
                   {['ACCEPTED', 'PREPARING', 'READY_FOR_PICKUP'].includes(order.status) && (
                     <div className="rounded-xl bg-purple-50 border border-purple-200 p-4 space-y-2">
                       <p className="text-xs font-bold text-purple-900">
-                        Step 1: Enter 4-Digit Pickup OTP from {store?.name} (No cash paid to shop)
+                        Step 1: Enter 4-Digit Pickup OTP from {store?.name}
                       </p>
                       <div className="flex gap-2">
                         <input
@@ -373,7 +359,6 @@ export function RiderPanel() {
                     </div>
                   )}
 
-                  {/* Step 2: Delivery OTP + COD / Doorstep UPI */}
                   {order.status === 'OUT_FOR_DELIVERY' && (
                     <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-4 space-y-3">
                       <p className="text-xs font-bold text-emerald-900">
@@ -398,10 +383,11 @@ export function RiderPanel() {
                             </button>
                             <button
                               type="button"
+                              disabled={!platformConfig?.upiId}
                               onClick={() =>
                                 setCollectionModeMap((m) => ({ ...m, [order._id]: 'upi_doorstep' }))
                               }
-                              className={`flex items-center justify-center gap-1.5 rounded-xl border py-2 text-xs font-bold ${
+                              className={`flex items-center justify-center gap-1.5 rounded-xl border py-2 text-xs font-bold disabled:opacity-40 ${
                                 collectionMode === 'upi_doorstep'
                                   ? 'border-forest bg-white text-forest'
                                   : 'border-emerald-200 text-slate-600'
@@ -411,13 +397,15 @@ export function RiderPanel() {
                             </button>
                           </div>
 
-                          {collectionMode === 'upi_doorstep' && (
+                          {collectionMode === 'upi_doorstep' && platformConfig?.upiId && (
                             <div className="rounded-xl bg-white p-3 border border-emerald-200 text-center text-xs">
                               <p className="font-bold text-navy">
-                                TownYaar Official UPI QR — {formatINR(order.pricing.grandTotalPaise)}
+                                {platformConfig.upiMerchantName} Official UPI —{' '}
+                                {formatINR(order.pricing.grandTotalPaise)}
                               </p>
                               <p className="text-slate-500">
-                                UPI ID: <span className="font-mono font-bold">townyaar@icici</span> (Money goes directly to TownYaar — ₹0 added to your Cash-in-Hand!)
+                                UPI ID:{' '}
+                                <span className="font-mono font-bold">{platformConfig.upiId}</span>
                               </p>
                             </div>
                           )}

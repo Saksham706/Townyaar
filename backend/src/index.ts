@@ -9,6 +9,8 @@ import { initSocket } from './services/socket';
 import { errorHandler } from './middleware/errorHandler';
 
 import authRoutes from './routes/auth';
+import configRoutes from './routes/config';
+import uploadRoutes from './routes/uploads';
 import cityRoutes from './routes/cities';
 import categoryRoutes from './routes/categories';
 import masterCatalogRoutes from './routes/masterCatalog';
@@ -37,6 +39,8 @@ async function bootstrap() {
   });
 
   app.use('/api/v1/auth', authRoutes);
+  app.use('/api/v1/config', configRoutes);
+  app.use('/api/v1/uploads', uploadRoutes);
   app.use('/api/v1/cities', cityRoutes);
   app.use('/api/v1/categories', categoryRoutes);
   app.use('/api/v1/master-catalog', masterCatalogRoutes);

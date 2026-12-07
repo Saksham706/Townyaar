@@ -1,7 +1,14 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
 import { io, Socket } from 'socket.io-client';
 import { apiFetch, clearTokens, getToken, setTokens } from '../api/client';
-import { City, Store, User, UserRole } from '../types';
+import {
+  City,
+  IntegrationsConfig,
+  PlatformConfig,
+  Store,
+  User,
+  UserRole,
+} from '../types';
 
 export interface CartItem {
   storeProductId: string;
@@ -13,15 +20,34 @@ export interface CartItem {
   quantity: number;
 }
 
+export function getRoleHomePath(role?: UserRole): string {
+  switch (role) {
+    case 'store_owner':
+      return '/store';
+    case 'delivery_partner':
+      return '/rider';
+    case 'city_manager':
+      return '/city-manager';
+    case 'super_admin':
+      return '/admin';
+    default:
+      return '/';
+  }
+}
+
 interface AppContextValue {
   user: User | null;
   loadingAuth: boolean;
   cities: City[];
   selectedCity: City | null;
   setSelectedCityId: (id: string) => void;
+  refreshCities: () => Promise<void>;
+  platformConfig: PlatformConfig | null;
+  integrations: IntegrationsConfig | null;
+  hasSuperAdmin: boolean;
+  refreshConfig: () => Promise<void>;
   refreshUser: () => Promise<void>;
   loginWithTokens: (user: User, accessToken: string, refreshToken: string) => void;
-  demoLogin: (role: UserRole) => Promise<User>;
   logout: () => void;
   cartStore: Store | null;
   cartItems: CartItem[];
@@ -39,6 +65,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loadingAuth, setLoadingAuth] = useState(true);
   const [cities, setCities] = useState<City[]>([]);
+  const [platformConfig, setPlatformConfig] = useState<PlatformConfig | null>(null);
+  const [integrations, setIntegrations] = useState<IntegrationsConfig | null>(null);
+  const [hasSuperAdmin, setHasSuperAdmin] = useState(true);
   const [selectedCityId, setSelectedCityIdState] = useState<string>(
     () => localStorage.getItem('ty_city_id') || ''
   );
@@ -63,6 +92,33 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     localStorage.setItem('ty_city_id', id);
   }, []);
 
+  const refreshCities = useCallback(async () => {
+    try {
+      const d = await apiFetch<{ cities: City[] }>('/cities');
+      setCities(d.cities);
+      if (d.cities.length > 0 && !d.cities.some((c) => c._id === selectedCityId)) {
+        setSelectedCityId(d.cities[0]._id);
+      }
+    } catch {
+      setCities([]);
+    }
+  }, [selectedCityId, setSelectedCityId]);
+
+  const refreshConfig = useCallback(async () => {
+    try {
+      const d = await apiFetch<{
+        config: PlatformConfig;
+        integrations: IntegrationsConfig;
+        hasSuperAdmin: boolean;
+      }>('/config/public');
+      setPlatformConfig(d.config);
+      setIntegrations(d.integrations);
+      setHasSuperAdmin(d.hasSuperAdmin);
+    } catch {
+      // ignore initial network errors
+    }
+  }, []);
+
   const refreshUser = useCallback(async () => {
     if (!getToken()) {
       setUser(null);
@@ -81,15 +137,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
-    apiFetch<{ cities: City[] }>('/cities')
-      .then((d) => {
-        setCities(d.cities);
-        if (!selectedCityId && d.cities.length > 0) {
-          setSelectedCityId(d.cities[0]._id);
-        }
-      })
-      .catch(() => {});
-  }, [selectedCityId, setSelectedCityId]);
+    refreshCities();
+    refreshConfig();
+  }, [refreshCities, refreshConfig]);
 
   useEffect(() => {
     refreshUser();
@@ -124,19 +174,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const cid = typeof u.cityId === 'string' ? u.cityId : u.cityId._id;
       setSelectedCityId(cid);
     }
-  };
-
-  const demoLogin = async (role: UserRole): Promise<User> => {
-    const data = await apiFetch<{ user: User; accessToken: string; refreshToken: string }>(
-      '/auth/demo-login',
-      {
-        method: 'POST',
-        body: JSON.stringify({ role }),
-      }
-    );
-    loginWithTokens(data.user, data.accessToken, data.refreshToken);
-    showToast(`Switched to ${data.user.name} (${role.replace('_', ' ')})`);
-    return data.user;
+    refreshConfig();
   };
 
   const logout = () => {
@@ -201,9 +239,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         cities,
         selectedCity,
         setSelectedCityId,
+        refreshCities,
+        platformConfig,
+        integrations,
+        hasSuperAdmin,
+        refreshConfig,
         refreshUser,
         loginWithTokens,
-        demoLogin,
         logout,
         cartStore,
         cartItems,
