@@ -19,14 +19,20 @@ const portalRoleEnum = z.enum([
 ]);
 
 const sendOtpSchema = z.object({
-  phone: z.string().regex(/^[6-9]\d{9}$/, 'Enter a valid 10-digit Indian mobile number'),
+  phone: z
+    .string()
+    .transform((v) => v.replace(/\D/g, '').slice(-10))
+    .refine((v) => /^\d{10}$/.test(v), 'Enter a valid 10-digit mobile number'),
   portalRole: portalRoleEnum.optional(),
   mode: z.enum(['signin', 'signup']).default('signin'),
 });
 
 const verifyOtpSchema = z.object({
-  phone: z.string().regex(/^[6-9]\d{9}$/),
-  otp: z.string().length(4),
+  phone: z
+    .string()
+    .transform((v) => v.replace(/\D/g, '').slice(-10))
+    .refine((v) => /^\d{10}$/.test(v), 'Enter a valid 10-digit mobile number'),
+  otp: z.string().length(4, 'OTP must be 4 digits'),
   portalRole: portalRoleEnum.optional(),
   mode: z.enum(['signin', 'signup']).default('signin'),
   name: z.string().min(2).max(60).optional(),

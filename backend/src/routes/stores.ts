@@ -195,4 +195,22 @@ router.patch('/:id', requireAuth, requireRole('store_owner', 'city_manager', 'su
   }
 });
 
+router.delete('/:id', requireAuth, requireRole('super_admin', 'city_manager'), async (req: AuthRequest, res, next) => {
+  try {
+    const store = await Store.findById(req.params.id);
+    if (!store) throw new AppError('Store not found', 404);
+    if (
+      req.user!.role === 'city_manager' &&
+      req.user!.cityId &&
+      req.user!.cityId !== String(store.cityId)
+    ) {
+      throw new AppError('City Manager can only delete stores in their city', 403);
+    }
+    await Store.findByIdAndDelete(store._id);
+    res.json({ deleted: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
 export default router;

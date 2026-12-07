@@ -48,4 +48,14 @@ router.patch('/:id', requireAuth, requireRole('super_admin'), async (req, res, n
   }
 });
 
+router.delete('/:id', requireAuth, requireRole('super_admin'), async (req, res, next) => {
+  try {
+    const category = await Category.findByIdAndDelete(req.params.id);
+    if (!category) throw new AppError('Category not found', 404);
+    res.json({ deleted: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
 export default router;

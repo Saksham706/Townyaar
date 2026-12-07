@@ -55,4 +55,14 @@ router.patch('/:id', requireAuth, requireRole('super_admin'), async (req, res, n
   }
 });
 
+router.delete('/:id', requireAuth, requireRole('super_admin'), async (req, res, next) => {
+  try {
+    const city = await City.findByIdAndDelete(req.params.id);
+    if (!city) throw new AppError('City not found', 404);
+    res.json({ deleted: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
 export default router;

@@ -11,6 +11,11 @@ import {
   Search,
   Tags,
   Settings,
+  Calendar,
+  Building2,
+  ShoppingBag,
+  IndianRupee,
+  TrendingUp,
 } from 'lucide-react';
 import { apiFetch, formatINR, uploadImageFile } from '../../api/client';
 import { useApp } from '../../context/AppContext';
@@ -19,32 +24,85 @@ import {
   City,
   LedgerEntry,
   MasterProduct,
+  OrderStatus,
   Store,
   User,
   UserRole,
 } from '../../types';
 import { LeafletMapPicker } from '../../components/LeafletMapPicker';
 import { DashboardLayout, SidebarNavItem } from '../../components/DashboardLayout';
+import { OrdersPaymentsChart, TimeSeriesPoint } from '../../components/OverviewCharts';
+import { StatusBadge } from '../../components/StatusBadge';
+
+type AnalyticsPeriod = 'today' | 'yesterday' | 'weekly' | 'monthly' | 'yearly';
+
+interface CityManagerOption {
+  _id: string;
+  name: string;
+  phone: string;
+  cityId?: { _id: string; name: string; slug: string };
+}
+
+interface RecentOrderRow {
+  _id: string;
+  orderNumber: string;
+  storeName: string;
+  customerName: string;
+  cityName: string;
+  paymentMethod: string;
+  paymentStatus: string;
+  status: OrderStatus;
+  grandTotalPaise: number;
+  createdAt: string;
+}
 
 interface PlatformAnalytics {
+  period: AnalyticsPeriod;
+  selectedManager: {
+    _id: string;
+    name: string;
+    phone: string;
+    cityName: string;
+    cityId: string;
+  } | null;
+  cityManagers: CityManagerOption[];
   totalOrders: number;
   deliveredOrders: number;
   activeOrders: number;
+  cancelledOrders: number;
   gmvPaise: number;
+  totalPaymentsPaise: number;
+  grossOrderValuePaise: number;
   platformRevenuePaise: number;
+  storePayablesPaise: number;
+  riderPayoutsPaise: number;
+  avgOrderValuePaise: number;
   codOrders: number;
+  upiDoorstepOrders: number;
   onlineOrders: number;
+  codPaymentsPaise: number;
+  upiDoorstepPaymentsPaise: number;
+  onlinePaymentsPaise: number;
   storesCount: number;
   ridersCount: number;
+  customersCount: number;
   masterProductsCount: number;
   citiesCount: number;
+  statusCounts: Record<OrderStatus, number>;
+  timeSeries: TimeSeriesPoint[];
+  recentOrders: RecentOrderRow[];
 }
 
 export function AdminPanel() {
-  const { platformConfig, integrations, refreshCities, refreshConfig, showToast } = useApp();
+  const { user: currentUser, platformConfig, integrations, refreshCities, refreshConfig, showToast } =
+    useApp();
   const [section, setSection] = useState<
     'overview' | 'cities' | 'categories' | 'master' | 'stores' | 'users' | 'ledger' | 'settings'
   >('overview');
+
+  // Overview Filters
+  const [period, setPeriod] = useState<AnalyticsPeriod>('monthly');
+  const [selectedCityManagerId, setSelectedCityManagerId] = useState<string>('');
 
   // Sub-tabs
   const [masterTab, setMasterTab] = useState<'browse' | 'add' | 'csv'>('browse');
@@ -88,13 +146,13 @@ export function AdminPanel() {
     cashLimitRupees: '2000',
   });
 
-  // Super Admin can ONLY manually create Admin (city_manager) & Store Owner
   const [newUser, setNewUser] = useState({
     phone: '',
     name: '',
     role: 'city_manager' as 'city_manager' | 'store_owner',
     cityId: '',
   });
+  const [staffFormError, setStaffFormError] = useState('');
 
   const [settingsForm, setSettingsForm] = useState({
     brandName: '',
@@ -118,9 +176,15 @@ export function AdminPanel() {
     }
   }, [platformConfig]);
 
+  const loadAnalytics = useCallback(async () => {
+    const params = new URLSearchParams({ period });
+    if (selectedCityManagerId) params.set('cityManagerId', selectedCityManagerId);
+    const aRes = await apiFetch<PlatformAnalytics>(`/admin/analytics?${params.toString()}`);
+    setAnalytics(aRes);
+  }, [period, selectedCityManagerId]);
+
   const loadAll = useCallback(async () => {
-    const [aRes, mRes, cRes, catRes, sRes, uRes, lRes] = await Promise.all([
-      apiFetch<PlatformAnalytics>('/admin/analytics'),
+    const [mRes, cRes, catRes, sRes, uRes, lRes] = await Promise.all([
       apiFetch<{ items: MasterProduct[] }>(
         `/master-catalog${masterSearch ? `?search=${encodeURIComponent(masterSearch)}` : ''}`
       ),
@@ -130,20 +194,23 @@ export function AdminPanel() {
       apiFetch<{ users: User[] }>('/admin/users'),
       apiFetch<{ entries: LedgerEntry[] }>('/ledger'),
     ]);
-    setAnalytics(aRes);
     setMasterItems(mRes.items);
     setCities(cRes.cities);
     setCategories(catRes.categories);
     setStores(sRes.stores);
     setUsers(uRes.users);
     setLedger(lRes.entries);
-    if (catRes.categories[0] && !newMaster.categoryId) {
-      setNewMaster((p) => ({ ...p, categoryId: catRes.categories[0]._id }));
+    if (catRes.categories[0]) {
+      setNewMaster((p) => (p.categoryId ? p : { ...p, categoryId: catRes.categories[0]._id }));
     }
-    if (cRes.cities[0] && !newUser.cityId) {
-      setNewUser((p) => ({ ...p, cityId: cRes.cities[0]._id }));
+    if (cRes.cities[0]) {
+      setNewUser((p) => (p.cityId ? p : { ...p, cityId: cRes.cities[0]._id }));
     }
-  }, [masterSearch, newMaster.categoryId, newUser.cityId]);
+  }, [masterSearch]);
+
+  useEffect(() => {
+    loadAnalytics().catch(() => {});
+  }, [loadAnalytics]);
 
   useEffect(() => {
     loadAll().catch(() => {});
@@ -171,6 +238,17 @@ export function AdminPanel() {
       showToast('Category added to MongoDB');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Failed to create category');
+    }
+  };
+
+  const handleDeleteCategory = async (id: string, name: string) => {
+    if (!window.confirm(`Delete category "${name}"?`)) return;
+    try {
+      await apiFetch(`/categories/${id}`, { method: 'DELETE' });
+      await loadAll();
+      showToast(`Deleted category "${name}"`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to delete category');
     }
   };
 
@@ -207,7 +285,7 @@ export function AdminPanel() {
         imageUrl: '',
       });
       setMasterTab('browse');
-      await loadAll();
+      await Promise.all([loadAll(), loadAnalytics()]);
       showToast('Added item to Master Catalog');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Failed to create item');
@@ -223,7 +301,7 @@ export function AdminPanel() {
       );
       setBulkCsv('');
       setMasterTab('browse');
-      await loadAll();
+      await Promise.all([loadAll(), loadAnalytics()]);
       showToast(`CSV Imported: ${res.createdCount} created, ${res.updatedCount} updated`);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'CSV import failed');
@@ -232,7 +310,7 @@ export function AdminPanel() {
 
   const handleDeleteMaster = async (id: string) => {
     await apiFetch(`/master-catalog/${id}`, { method: 'DELETE' });
-    await loadAll();
+    await Promise.all([loadAll(), loadAnalytics()]);
     showToast('Deleted Master Catalog item');
   };
 
@@ -253,10 +331,21 @@ export function AdminPanel() {
         }),
       });
       setNewCity({ ...newCity, name: '', state: '' });
-      await Promise.all([loadAll(), refreshCities()]);
+      await Promise.all([loadAll(), loadAnalytics(), refreshCities()]);
       showToast('New city launched in MongoDB!');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Failed to create city');
+    }
+  };
+
+  const handleDeleteCity = async (id: string, name: string) => {
+    if (!window.confirm(`Delete city "${name}"?`)) return;
+    try {
+      await apiFetch(`/cities/${id}`, { method: 'DELETE' });
+      await Promise.all([loadAll(), loadAnalytics(), refreshCities()]);
+      showToast(`Deleted city "${name}"`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to delete city');
     }
   };
 
@@ -265,7 +354,7 @@ export function AdminPanel() {
       method: 'PATCH',
       body: JSON.stringify({ isApproved: !store.isApproved }),
     });
-    await loadAll();
+    await Promise.all([loadAll(), loadAnalytics()]);
     showToast(`${store.name} ${!store.isApproved ? 'approved' : 'unapproved'}`);
   };
 
@@ -275,12 +364,24 @@ export function AdminPanel() {
       method: 'POST',
       body: JSON.stringify({ storeId: store._id, amountPaise: store.payableBalancePaise }),
     });
-    await loadAll();
+    await Promise.all([loadAll(), loadAnalytics()]);
     showToast(`Settled ${formatINR(store.payableBalancePaise)} payout to ${store.name}`);
+  };
+
+  const handleDeleteStore = async (id: string, name: string) => {
+    if (!window.confirm(`Delete store "${name}"?`)) return;
+    try {
+      await apiFetch(`/stores/${id}`, { method: 'DELETE' });
+      await Promise.all([loadAll(), loadAnalytics()]);
+      showToast(`Deleted store "${name}"`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to delete store');
+    }
   };
 
   const handleCreateStaff = async (e: React.FormEvent) => {
     e.preventDefault();
+    setStaffFormError('');
     try {
       await apiFetch('/admin/users', {
         method: 'POST',
@@ -292,10 +393,12 @@ export function AdminPanel() {
         }),
       });
       setNewUser({ ...newUser, phone: '', name: '' });
-      await loadAll();
+      await Promise.all([loadAll(), loadAnalytics()]);
       showToast(`${newUser.role === 'city_manager' ? 'Admin' : 'Store Owner'} created in MongoDB!`);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to create account');
+      const msg = err instanceof Error ? err.message : 'Failed to create account';
+      setStaffFormError(msg);
+      showToast(msg);
     }
   };
 
@@ -304,8 +407,19 @@ export function AdminPanel() {
       method: 'PATCH',
       body: JSON.stringify({ role }),
     });
-    await loadAll();
+    await Promise.all([loadAll(), loadAnalytics()]);
     showToast('Role updated');
+  };
+
+  const handleDeleteUser = async (userId: string, name: string) => {
+    if (!window.confirm(`Delete user "${name}"?`)) return;
+    try {
+      await apiFetch(`/admin/users/${userId}`, { method: 'DELETE' });
+      await Promise.all([loadAll(), loadAnalytics()]);
+      showToast(`Deleted user "${name}"`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to delete user');
+    }
   };
 
   const handleSaveSettings = async (e: React.FormEvent) => {
@@ -340,6 +454,8 @@ export function AdminPanel() {
     userFilterTab === 'all' ? true : u.role === userFilterTab
   );
 
+  const currency = platformConfig?.defaultCurrencySymbol || '₹';
+
   return (
     <DashboardLayout
       roleBadge="Super Admin"
@@ -348,46 +464,265 @@ export function AdminPanel() {
       navItems={navItems}
       activeId={section}
       onSelect={(id) => setSection(id as typeof section)}
+      headerActions={
+        section === 'overview' && analytics ? (
+          <div className="flex items-center gap-2">
+            <Building2 className="w-4 h-4 text-saffron hidden sm:block" />
+            <select
+              value={selectedCityManagerId}
+              onChange={(e) => setSelectedCityManagerId(e.target.value)}
+              className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-navy outline-none focus:border-saffron"
+            >
+              <option value="">Overall Website (All Cities)</option>
+              {analytics.cityManagers.map((cm) => (
+                <option key={cm._id} value={cm._id}>
+                  {cm.name} — {cm.cityId?.name || 'Unassigned'}
+                </option>
+              ))}
+            </select>
+          </div>
+        ) : undefined
+      }
     >
       {section === 'overview' && analytics && (
         <div className="space-y-6">
+          {/* Top Scope & Time Period Filter Bar */}
+          <div className="rounded-2xl bg-white p-4 border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 rounded-xl bg-navy/5 px-3 py-1.5 text-xs font-bold text-navy">
+                <Building2 className="w-3.5 h-3.5 text-saffron" />
+                {analytics.selectedManager
+                  ? `City Manager: ${analytics.selectedManager.name} (${analytics.selectedManager.cityName})`
+                  : 'Scope: Overall Website Data (All Cities)'}
+              </span>
+              {analytics.selectedManager && (
+                <button
+                  onClick={() => setSelectedCityManagerId('')}
+                  className="text-xs font-semibold text-saffron hover:underline"
+                >
+                  Reset to Overall
+                </button>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Calendar className="w-4 h-4 text-slate-400 mr-1" />
+              {(
+                [
+                  ['today', 'Today'],
+                  ['yesterday', 'Yesterday'],
+                  ['weekly', 'Weekly'],
+                  ['monthly', 'Monthly'],
+                  ['yearly', 'Yearly'],
+                ] as Array<[AnalyticsPeriod, string]>
+              ).map(([key, label]) => (
+                <button
+                  key={key}
+                  onClick={() => setPeriod(key)}
+                  className={`rounded-xl px-3 py-1.5 text-xs font-bold transition ${
+                    period === key
+                      ? 'bg-saffron text-white shadow-xs'
+                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Primary KPI Row */}
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <div className="rounded-2xl bg-white p-5 border border-slate-200">
-              <div className="text-xs font-bold text-slate-500">Platform GMV</div>
-              <div className="text-2xl font-black text-navy mt-1">{formatINR(analytics.gmvPaise)}</div>
-            </div>
-            <div className="rounded-2xl bg-white p-5 border border-slate-200">
-              <div className="text-xs font-bold text-slate-500">Platform Revenue</div>
-              <div className="text-2xl font-black text-[#0C831F] mt-1">
-                {formatINR(analytics.platformRevenuePaise)}
+            <div className="rounded-2xl bg-white p-5 border border-slate-200 shadow-xs">
+              <div className="flex items-center justify-between text-xs font-bold text-slate-500">
+                <span>Total Payments</span>
+                <IndianRupee className="w-4 h-4 text-[#0C831F]" />
+              </div>
+              <div className="text-2xl font-black text-[#0C831F] mt-1.5">
+                {formatINR(analytics.totalPaymentsPaise, currency)}
+              </div>
+              <div className="text-[11px] text-slate-500 mt-1">
+                Gross Orders: {formatINR(analytics.grossOrderValuePaise, currency)}
               </div>
             </div>
-            <div className="rounded-2xl bg-white p-5 border border-slate-200">
-              <div className="text-xs font-bold text-slate-500">Master Catalog SKUs</div>
-              <div className="text-2xl font-black text-saffron mt-1">
-                {analytics.masterProductsCount}
+
+            <div className="rounded-2xl bg-white p-5 border border-slate-200 shadow-xs">
+              <div className="flex items-center justify-between text-xs font-bold text-slate-500">
+                <span>Total Orders</span>
+                <ShoppingBag className="w-4 h-4 text-navy" />
+              </div>
+              <div className="text-2xl font-black text-navy mt-1.5">{analytics.totalOrders}</div>
+              <div className="text-[11px] text-slate-500 mt-1">
+                <span className="text-emerald-700 font-semibold">
+                  {analytics.deliveredOrders} Delivered
+                </span>{' '}
+                • {analytics.activeOrders} Active • {analytics.cancelledOrders} Cancelled
               </div>
             </div>
-            <div className="rounded-2xl bg-white p-5 border border-slate-200">
-              <div className="text-xs font-bold text-slate-500">Cities / Stores / Riders</div>
-              <div className="text-2xl font-black text-navy mt-1">
+
+            <div className="rounded-2xl bg-white p-5 border border-slate-200 shadow-xs">
+              <div className="flex items-center justify-between text-xs font-bold text-slate-500">
+                <span>Platform Revenue</span>
+                <TrendingUp className="w-4 h-4 text-saffron" />
+              </div>
+              <div className="text-2xl font-black text-saffron mt-1.5">
+                {formatINR(analytics.platformRevenuePaise, currency)}
+              </div>
+              <div className="text-[11px] text-slate-500 mt-1">
+                Avg Order Value: {formatINR(analytics.avgOrderValuePaise, currency)}
+              </div>
+            </div>
+
+            <div className="rounded-2xl bg-white p-5 border border-slate-200 shadow-xs">
+              <div className="flex items-center justify-between text-xs font-bold text-slate-500">
+                <span>Active Network</span>
+                <StoreIcon className="w-4 h-4 text-navy" />
+              </div>
+              <div className="text-2xl font-black text-navy mt-1.5">
                 {analytics.citiesCount} / {analytics.storesCount} / {analytics.ridersCount}
+              </div>
+              <div className="text-[11px] text-slate-500 mt-1">
+                Cities / Stores / Riders • {analytics.customersCount} Customers
               </div>
             </div>
           </div>
 
-          <div className="grid gap-4 md:grid-cols-2">
-            <div className="rounded-2xl bg-white p-5 border border-slate-200 space-y-2">
-              <h3 className="font-extrabold text-navy text-sm">Order Mix</h3>
-              <p className="text-xs text-slate-500">
-                Total: <strong>{analytics.totalOrders}</strong> • Active:{' '}
-                <strong>{analytics.activeOrders}</strong> • Delivered:{' '}
-                <strong>{analytics.deliveredOrders}</strong> (COD {analytics.codOrders} / Online{' '}
-                {analytics.onlineOrders})
-              </p>
+          {/* Interactive Orders & Payment Trend Chart */}
+          <OrdersPaymentsChart data={analytics.timeSeries} currency={currency} />
+
+          {/* Payment Split & Order Status Pipeline */}
+          <div className="grid gap-5 lg:grid-cols-2">
+            {/* Payment Breakdown */}
+            <div className="rounded-2xl bg-white p-5 border border-slate-200 shadow-xs space-y-4">
+              <h3 className="font-extrabold text-navy text-sm sm:text-base">
+                Payment Methods &amp; Settlement Split
+              </h3>
+              <div className="space-y-3 text-xs">
+                {[
+                  {
+                    label: `Cash on Delivery (${analytics.codOrders} orders)`,
+                    amount: analytics.codPaymentsPaise,
+                    color: 'bg-saffron',
+                  },
+                  {
+                    label: `Doorstep UPI QR (${analytics.upiDoorstepOrders} orders)`,
+                    amount: analytics.upiDoorstepPaymentsPaise,
+                    color: 'bg-[#0C831F]',
+                  },
+                  {
+                    label: `Online Razorpay (${analytics.onlineOrders} orders)`,
+                    amount: analytics.onlinePaymentsPaise,
+                    color: 'bg-navy',
+                  },
+                ].map((row) => {
+                  const pct =
+                    analytics.totalPaymentsPaise > 0
+                      ? Math.round((row.amount / analytics.totalPaymentsPaise) * 100)
+                      : 0;
+                  return (
+                    <div key={row.label} className="space-y-1">
+                      <div className="flex justify-between font-semibold text-slate-700">
+                        <span>{row.label}</span>
+                        <span className="font-extrabold text-navy">
+                          {formatINR(row.amount, currency)} ({pct}%)
+                        </span>
+                      </div>
+                      <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
+                        <div className={`h-full ${row.color}`} style={{ width: `${pct}%` }} />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="grid grid-cols-3 gap-2 pt-3 border-t border-slate-100 text-xs">
+                <div className="rounded-xl bg-slate-50 p-2.5">
+                  <div className="text-[10px] font-bold text-slate-400">Delivered GMV</div>
+                  <div className="font-extrabold text-navy">
+                    {formatINR(analytics.gmvPaise, currency)}
+                  </div>
+                </div>
+                <div className="rounded-xl bg-slate-50 p-2.5">
+                  <div className="text-[10px] font-bold text-slate-400">Store Net Pay</div>
+                  <div className="font-extrabold text-emerald-700">
+                    {formatINR(analytics.storePayablesPaise, currency)}
+                  </div>
+                </div>
+                <div className="rounded-xl bg-slate-50 p-2.5">
+                  <div className="text-[10px] font-bold text-slate-400">Rider Payouts</div>
+                  <div className="font-extrabold text-saffron">
+                    {formatINR(analytics.riderPayoutsPaise, currency)}
+                  </div>
+                </div>
+              </div>
             </div>
-            <div className="rounded-2xl bg-white p-5 border border-slate-200 space-y-2">
-              <h3 className="font-extrabold text-navy text-sm">Quick Actions</h3>
+
+            {/* Order Status Pipeline */}
+            <div className="rounded-2xl bg-white p-5 border border-slate-200 shadow-xs space-y-4">
+              <h3 className="font-extrabold text-navy text-sm sm:text-base">
+                Order Status Breakdown
+              </h3>
+              <div className="space-y-2.5 text-xs">
+                {[
+                  {
+                    label: 'Pending Shop / Payment',
+                    count:
+                      analytics.statusCounts.PENDING_SHOP_ACCEPTANCE +
+                      analytics.statusCounts.PENDING_PAYMENT,
+                    color: 'bg-amber-500',
+                  },
+                  {
+                    label: 'Accepted / Preparing / Ready',
+                    count:
+                      analytics.statusCounts.ACCEPTED +
+                      analytics.statusCounts.PREPARING +
+                      analytics.statusCounts.READY_FOR_PICKUP,
+                    color: 'bg-indigo-500',
+                  },
+                  {
+                    label: 'Out for Delivery',
+                    count: analytics.statusCounts.OUT_FOR_DELIVERY,
+                    color: 'bg-sky-500',
+                  },
+                  {
+                    label: 'Delivered',
+                    count: analytics.statusCounts.DELIVERED,
+                    color: 'bg-[#0C831F]',
+                  },
+                  {
+                    label: 'Cancelled / Rejected',
+                    count: analytics.statusCounts.CANCELLED + analytics.statusCounts.REJECTED,
+                    color: 'bg-rose-500',
+                  },
+                ].map((st) => {
+                  const pct =
+                    analytics.totalOrders > 0
+                      ? Math.round((st.count / analytics.totalOrders) * 100)
+                      : 0;
+                  return (
+                    <div key={st.label} className="space-y-1">
+                      <div className="flex justify-between font-semibold text-slate-700">
+                        <span>{st.label}</span>
+                        <span className="font-extrabold text-navy">
+                          {st.count} ({pct}%)
+                        </span>
+                      </div>
+                      <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
+                        <div className={`h-full ${st.color}`} style={{ width: `${pct}%` }} />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          {/* Recent Orders Table */}
+          <div className="rounded-2xl bg-white p-5 border border-slate-200 shadow-xs space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="font-extrabold text-navy text-sm sm:text-base">
+                Recent Orders ({analytics.recentOrders.length})
+              </h3>
               <div className="flex flex-wrap gap-2">
                 <button
                   onClick={() => setSection('cities')}
@@ -401,14 +736,49 @@ export function AdminPanel() {
                 >
                   + Create Admin / Store Owner
                 </button>
-                <button
-                  onClick={() => setSection('master')}
-                  className="rounded-xl bg-[#0C831F] px-3 py-1.5 text-xs font-bold text-white"
-                >
-                  + Master Catalog SKU
-                </button>
               </div>
             </div>
+
+            {analytics.recentOrders.length === 0 ? (
+              <p className="text-xs text-slate-500 py-6 text-center">
+                No orders found for this city manager &amp; time period yet.
+              </p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 text-slate-500">
+                      <th className="py-2 pr-3 font-bold">Order #</th>
+                      <th className="py-2 pr-3 font-bold">City</th>
+                      <th className="py-2 pr-3 font-bold">Store</th>
+                      <th className="py-2 pr-3 font-bold">Customer</th>
+                      <th className="py-2 pr-3 font-bold">Payment</th>
+                      <th className="py-2 pr-3 font-bold">Status</th>
+                      <th className="py-2 text-right font-bold">Amount</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {analytics.recentOrders.map((o) => (
+                      <tr key={o._id}>
+                        <td className="py-2.5 pr-3 font-extrabold text-navy">{o.orderNumber}</td>
+                        <td className="py-2.5 pr-3 text-slate-600">{o.cityName}</td>
+                        <td className="py-2.5 pr-3 font-semibold text-slate-700">{o.storeName}</td>
+                        <td className="py-2.5 pr-3 text-slate-600">{o.customerName}</td>
+                        <td className="py-2.5 pr-3 uppercase text-[11px] font-semibold text-slate-600">
+                          {o.paymentMethod.replace(/_/g, ' ')}
+                        </td>
+                        <td className="py-2.5 pr-3">
+                          <StatusBadge status={o.status} />
+                        </td>
+                        <td className="py-2.5 text-right font-extrabold text-navy">
+                          {formatINR(o.grandTotalPaise, currency)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -478,13 +848,23 @@ export function AdminPanel() {
           <div className="lg:col-span-7 grid gap-3 sm:grid-cols-2 h-fit">
             {cities.map((c) => (
               <div key={c._id} className="rounded-2xl bg-white p-4 border border-slate-200 space-y-2">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <h4 className="font-extrabold text-navy">
                     {c.name}, {c.state}
                   </h4>
-                  <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700">
-                    Active
-                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700">
+                      Active
+                    </span>
+                    <button
+                      type="button"
+                      title="Delete city"
+                      onClick={() => handleDeleteCity(c._id, c.name)}
+                      className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 transition"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
                 </div>
                 <div className="grid grid-cols-2 gap-1.5 text-xs text-slate-600">
                   <div>
@@ -539,12 +919,27 @@ export function AdminPanel() {
 
           <div className="lg:col-span-8 grid gap-3 sm:grid-cols-2 h-fit">
             {categories.map((c) => (
-              <div key={c._id} className="rounded-2xl bg-white p-4 border border-slate-200 flex items-center gap-3">
-                <div className="text-2xl">{c.icon}</div>
-                <div>
-                  <div className="font-extrabold text-navy text-sm">{c.name}</div>
-                  <div className="text-xs text-slate-500">{c.description || c.slug}</div>
+              <div
+                key={c._id}
+                className="rounded-2xl bg-white p-4 border border-slate-200 flex items-center justify-between gap-3"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="text-2xl shrink-0">{c.icon}</div>
+                  <div className="min-w-0">
+                    <div className="font-extrabold text-navy text-sm truncate">{c.name}</div>
+                    <div className="text-xs text-slate-500 truncate">
+                      {c.description || c.slug}
+                    </div>
+                  </div>
                 </div>
+                <button
+                  type="button"
+                  title="Delete category"
+                  onClick={() => handleDeleteCategory(c._id, c.name)}
+                  className="rounded-xl p-2 text-slate-400 hover:bg-rose-50 hover:text-rose-600 transition shrink-0"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
               </div>
             ))}
           </div>
@@ -792,6 +1187,14 @@ export function AdminPanel() {
                     >
                       Settle
                     </button>
+                    <button
+                      type="button"
+                      title="Delete store"
+                      onClick={() => handleDeleteStore(s._id, s.name)}
+                      className="rounded-xl p-2 text-slate-400 hover:bg-rose-50 hover:text-rose-600 transition"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
                   </div>
                 </div>
               );
@@ -802,7 +1205,6 @@ export function AdminPanel() {
 
       {section === 'users' && (
         <div className="space-y-5">
-          {/* Manual creation strictly for Admin (city_manager) & Store Owner */}
           <form
             onSubmit={handleCreateStaff}
             className="rounded-2xl bg-white p-5 border border-slate-200 space-y-3"
@@ -815,6 +1217,11 @@ export function AdminPanel() {
                 Super Admin creates City Admins and Store Owners here. Store Owners, Delivery Partners, and Customers can also register directly on the website.
               </p>
             </div>
+            {staffFormError && (
+              <div className="rounded-xl bg-rose-50 border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-700">
+                {staffFormError}
+              </div>
+            )}
             <div className="grid gap-3 sm:grid-cols-5">
               <input
                 required
@@ -867,7 +1274,6 @@ export function AdminPanel() {
             </div>
           </form>
 
-          {/* Role Filter Tabs */}
           <div className="flex flex-wrap gap-2">
             {[
               { id: 'all', label: `All (${users.length})` },
@@ -917,17 +1323,29 @@ export function AdminPanel() {
                       {city}
                     </span>
                   </div>
-                  <select
-                    value={u.role}
-                    onChange={(e) => handleRoleChange(u._id, e.target.value as UserRole)}
-                    className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold"
-                  >
-                    <option value="customer">customer</option>
-                    <option value="store_owner">store_owner</option>
-                    <option value="delivery_partner">delivery_partner</option>
-                    <option value="city_manager">city_manager (Admin)</option>
-                    <option value="super_admin">super_admin</option>
-                  </select>
+                  <div className="flex items-center gap-2">
+                    <select
+                      value={u.role}
+                      onChange={(e) => handleRoleChange(u._id, e.target.value as UserRole)}
+                      className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold"
+                    >
+                      <option value="customer">customer</option>
+                      <option value="store_owner">store_owner</option>
+                      <option value="delivery_partner">delivery_partner</option>
+                      <option value="city_manager">city_manager (Admin)</option>
+                      <option value="super_admin">super_admin</option>
+                    </select>
+                    {currentUser?._id !== u._id && (
+                      <button
+                        type="button"
+                        title="Delete account"
+                        onClick={() => handleDeleteUser(u._id, u.name)}
+                        className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 transition"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
                 </div>
               );
             })}
