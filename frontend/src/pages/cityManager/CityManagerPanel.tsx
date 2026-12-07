@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Bike, Store as StoreIcon, Banknote, CheckCircle } from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Bike, Store as StoreIcon, Banknote, CheckCircle, UserPlus } from 'lucide-react';
 import { apiFetch, formatINR } from '../../api/client';
 import { useApp } from '../../context/AppContext';
 import { Order, Store, User } from '../../types';
@@ -18,12 +18,18 @@ interface CityAnalytics {
 
 export function CityManagerPanel() {
   const { user, socket, showToast } = useApp();
-  const [tab, setTab] = useState<'dispatch' | 'riders' | 'stores'>('dispatch');
+  const [tab, setTab] = useState<'dispatch' | 'riders' | 'stores' | 'provision'>('dispatch');
   const [analytics, setAnalytics] = useState<CityAnalytics | null>(null);
   const [orders, setOrders] = useState<Order[]>([]);
   const [riders, setRiders] = useState<User[]>([]);
   const [stores, setStores] = useState<Store[]>([]);
   const [assignRiderMap, setAssignRiderMap] = useState<Record<string, string>>({});
+  const [newStaff, setNewStaff] = useState({
+    phone: '',
+    name: '',
+    role: 'store_owner' as 'store_owner' | 'delivery_partner',
+    vehicleNumber: '',
+  });
 
   const cityId =
     user?.cityId && typeof user.cityId === 'object' ? user.cityId._id : user?.cityId;
@@ -115,12 +121,33 @@ export function CityManagerPanel() {
     showToast(`${store.name} ${!store.isApproved ? 'approved' : 'unapproved'}`);
   };
 
+  const handleProvisionAccount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await apiFetch('/admin/users', {
+        method: 'POST',
+        body: JSON.stringify({
+          phone: newStaff.phone,
+          name: newStaff.name,
+          role: newStaff.role,
+          cityId: cityId || undefined,
+          vehicleNumber: newStaff.role === 'delivery_partner' ? newStaff.vehicleNumber : undefined,
+        }),
+      });
+      setNewStaff({ phone: '', name: '', role: 'store_owner', vehicleNumber: '' });
+      await loadCityData();
+      showToast('Account created in your city!');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to create account');
+    }
+  };
+
   return (
     <div className="mx-auto max-w-7xl px-4 py-6 space-y-6">
       <div>
-        <h1 className="text-2xl font-extrabold text-navy">City Operations Desk — {cityName}</h1>
+        <h1 className="text-2xl font-extrabold text-navy">Admin Portal — {cityName}</h1>
         <p className="text-sm text-slate-500">
-          Live city dispatch, rider COD cash reconciliation &amp; store approvals
+          City dispatch, rider COD cash reconciliation, store approvals &amp; local partner provisioning
         </p>
       </div>
 
@@ -147,11 +174,12 @@ export function CityManagerPanel() {
         </div>
       )}
 
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
         {[
           { id: 'dispatch', label: `Live Dispatch (${orders.length})`, icon: Bike },
           { id: 'riders', label: `Rider Cash Desk (${riders.length})`, icon: Banknote },
           { id: 'stores', label: `City Stores (${stores.length})`, icon: StoreIcon },
+          { id: 'provision', label: 'Add Store Owner / Rider', icon: UserPlus },
         ].map((t) => {
           const Icon = t.icon;
           return (
@@ -332,6 +360,59 @@ export function CityManagerPanel() {
             </div>
           ))}
         </div>
+      )}
+
+      {tab === 'provision' && (
+        <form
+          onSubmit={handleProvisionAccount}
+          className="max-w-lg rounded-2xl bg-white p-6 border border-slate-200 space-y-3"
+        >
+          <h3 className="font-extrabold text-navy">
+            Provision Store Owner or Delivery Partner ({cityName})
+          </h3>
+          <p className="text-xs text-slate-500">
+            Store Owners created here can immediately sign in at <code>/store-owner/login</code> using their mobile OTP.
+          </p>
+          <input
+            required
+            maxLength={10}
+            placeholder="10-digit Mobile Number"
+            value={newStaff.phone}
+            onChange={(e) => setNewStaff({ ...newStaff, phone: e.target.value.replace(/\D/g, '') })}
+            className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
+          />
+          <input
+            required
+            placeholder="Full Name"
+            value={newStaff.name}
+            onChange={(e) => setNewStaff({ ...newStaff, name: e.target.value })}
+            className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
+          />
+          <select
+            value={newStaff.role}
+            onChange={(e) =>
+              setNewStaff({
+                ...newStaff,
+                role: e.target.value as 'store_owner' | 'delivery_partner',
+              })
+            }
+            className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold"
+          >
+            <option value="store_owner">Store Owner</option>
+            <option value="delivery_partner">Delivery Partner</option>
+          </select>
+          {newStaff.role === 'delivery_partner' && (
+            <input
+              placeholder="Vehicle Number (optional)"
+              value={newStaff.vehicleNumber}
+              onChange={(e) => setNewStaff({ ...newStaff, vehicleNumber: e.target.value })}
+              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
+            />
+          )}
+          <button type="submit" className="rounded-xl bg-saffron px-5 py-2 text-xs font-bold text-white">
+            Create Account
+          </button>
+        </form>
       )}
     </div>
   );

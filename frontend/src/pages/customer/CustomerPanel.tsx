@@ -282,10 +282,10 @@ export function CustomerPanel() {
             The MongoDB database currently has no active cities. Sign in as Super Admin to create your first city, categories, and stores.
           </p>
           <Link
-            to="/login"
+            to="/superadmin/login"
             className="inline-block rounded-xl bg-navy px-5 py-2.5 text-xs font-bold text-white"
           >
-            Login / Initial Setup
+            Super Admin Setup
           </Link>
         </div>
       </div>

@@ -23,15 +23,30 @@ export interface CartItem {
 export function getRoleHomePath(role?: UserRole): string {
   switch (role) {
     case 'store_owner':
-      return '/store';
+      return '/store-owner';
     case 'delivery_partner':
-      return '/rider';
+      return '/delivery-partner';
     case 'city_manager':
-      return '/city-manager';
-    case 'super_admin':
       return '/admin';
+    case 'super_admin':
+      return '/superadmin';
     default:
       return '/';
+  }
+}
+
+export function getRoleLoginPath(role?: UserRole): string {
+  switch (role) {
+    case 'store_owner':
+      return '/store-owner/login';
+    case 'delivery_partner':
+      return '/delivery-partner/login';
+    case 'city_manager':
+      return '/admin/login';
+    case 'super_admin':
+      return '/superadmin/login';
+    default:
+      return '/login';
   }
 }
 

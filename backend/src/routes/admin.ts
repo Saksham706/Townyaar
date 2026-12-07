@@ -80,7 +80,7 @@ router.get('/users', requireAuth, requireRole('super_admin', 'city_manager'), as
   }
 });
 
-router.post('/users', requireAuth, requireRole('super_admin'), async (req, res, next) => {
+router.post('/users', requireAuth, requireRole('super_admin', 'city_manager'), async (req: AuthRequest, res, next) => {
   try {
     const data = z
       .object({
@@ -93,6 +93,15 @@ router.post('/users', requireAuth, requireRole('super_admin'), async (req, res, 
       })
       .parse(req.body);
 
+    if (req.user!.role === 'city_manager') {
+      if (!['store_owner', 'delivery_partner', 'customer'].includes(data.role)) {
+        throw new AppError('City Admin can only provision Store Owners, Delivery Partners, or Customers', 403);
+      }
+    }
+
+    const effectiveCityId =
+      req.user!.role === 'city_manager' ? req.user!.cityId || data.cityId : data.cityId;
+
     const exists = await User.findOne({ phone: data.phone });
     if (exists) throw new AppError('User with this phone already exists', 409);
 
@@ -100,7 +109,7 @@ router.post('/users', requireAuth, requireRole('super_admin'), async (req, res, 
       phone: data.phone,
       name: data.name,
       role: data.role,
-      cityId: data.cityId || undefined,
+      cityId: effectiveCityId || undefined,
       riderProfile:
         data.role === 'delivery_partner'
           ? {
