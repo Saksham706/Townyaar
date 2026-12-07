@@ -132,12 +132,17 @@ export function PortalAuthForm({
     <div className="mx-auto max-w-md px-4 py-12">
       <div className="rounded-2xl bg-white p-7 border border-slate-200 shadow-lg space-y-5">
         <div className="text-center space-y-2">
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-navy text-white">
-            <Icon className="w-6 h-6 text-saffron" />
+          <div className="mx-auto flex flex-col items-center gap-1.5">
+            <img
+              src="/TownYaar_Horizontal_WithoutBackground.png"
+              alt={platformConfig?.brandName || 'TownYaar'}
+              className="h-20 w-auto object-contain"
+            />
+            <div className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-3 py-1 text-[11px] font-bold uppercase text-navy">
+              <Icon className="w-3.5 h-3.5 text-saffron" />
+              <span>{badgeText}</span>
+            </div>
           </div>
-          <span className="inline-block rounded-full bg-slate-100 px-3 py-0.5 text-[11px] font-bold uppercase text-navy">
-            {badgeText}
-          </span>
           <h1 className="text-xl font-extrabold text-navy">{title}</h1>
           <p className="text-xs text-slate-500">{subtitle}</p>
         </div>

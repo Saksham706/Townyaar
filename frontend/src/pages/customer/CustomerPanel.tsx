@@ -442,14 +442,17 @@ export function CustomerPanel() {
                 setView('shop');
                 setActiveStore(null);
               }}
-              className="flex items-center gap-2 text-left"
+              className="flex items-center gap-2.5 text-left"
             >
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-400 text-navy font-black text-base shadow-xs">
-                TY
-              </div>
+              <img
+                src="/Logo_wihtout_Background.png"
+                alt={platformConfig?.brandName || 'TownYaar'}
+                className="h-10 w-10 object-contain shrink-0"
+              />
               <div className="hidden sm:block">
-                <div className="text-lg font-black tracking-tight leading-none text-navy">
-                  {platformConfig?.brandName || 'TownYaar'}
+                <div className="text-lg font-black tracking-tight leading-none">
+                  <span className="text-navy">Town</span>
+                  <span className="text-saffron">Yaar</span>
                 </div>
                 <div className="text-[10px] font-bold text-[#0C831F] flex items-center gap-1 mt-0.5">
                   <Zap className="w-3 h-3 fill-[#0C831F]" /> Delivery in minutes
@@ -1189,6 +1192,33 @@ export function CustomerPanel() {
           </div>
         </div>
       )}
+
+      {/* Branded Footer */}
+      <footer className="border-t border-slate-200 bg-white mt-10">
+        <div className="mx-auto max-w-7xl px-4 py-6 flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <img
+              src="/TownYaar_Horizontal_WithoutBackground.png"
+              alt={platformConfig?.brandName || 'TownYaar'}
+              className="h-12 w-auto object-contain"
+            />
+          </div>
+          <div className="flex flex-wrap items-center gap-4 text-xs text-slate-500">
+            <Link to="/store-owner/login" className="hover:text-navy font-semibold">
+              Store Owner Portal
+            </Link>
+            <Link to="/delivery-partner/login" className="hover:text-navy font-semibold">
+              Delivery Partner
+            </Link>
+            <Link to="/admin/login" className="hover:text-navy font-semibold">
+              Admin
+            </Link>
+            {platformConfig?.supportPhone && (
+              <span>Support: {platformConfig.supportPhone}</span>
+            )}
+          </div>
+        </div>
+      </footer>
     </div>
   );
 }

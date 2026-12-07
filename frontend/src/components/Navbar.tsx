@@ -37,13 +37,16 @@ export function Navbar() {
     <header className="sticky top-0 z-40 border-b border-slate-200 bg-white/95 backdrop-blur">
       <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-2.5">
         <div className="flex items-center gap-3">
-          <Link to={homePath} className="flex items-center gap-2">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-navy text-white font-black text-sm shadow-xs">
-              <span className="text-saffron">T</span>Y
-            </div>
+          <Link to={homePath} className="flex items-center gap-2.5">
+            <img
+              src="/Logo_wihtout_Background.png"
+              alt="TownYaar"
+              className="h-10 w-10 object-contain shrink-0"
+            />
             <div>
-              <div className="text-base font-extrabold tracking-tight leading-none text-navy">
-                {platformConfig?.brandName || 'TownYaar'}
+              <div className="text-base font-extrabold tracking-tight leading-none">
+                <span className="text-navy">Town</span>
+                <span className="text-saffron">Yaar</span>
               </div>
               <div className="text-[10px] font-medium text-slate-500">
                 {platformConfig?.tagline || 'Your Town. Your People. Your App.'}

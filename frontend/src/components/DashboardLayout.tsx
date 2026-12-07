@@ -47,8 +47,12 @@ export function DashboardLayout({
     <div className="flex h-full flex-col bg-navy text-white">
       <div className="flex items-center justify-between px-5 py-4 border-b border-white/10">
         <div className="flex items-center gap-2.5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-saffron text-white font-black text-sm">
-            TY
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-white p-1 shadow-xs shrink-0">
+            <img
+              src="/Logo_wihtout_Background.png"
+              alt="TownYaar"
+              className="h-full w-full object-contain"
+            />
           </div>
           <div>
             <div className="text-sm font-extrabold leading-tight">
