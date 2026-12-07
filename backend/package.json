@@ -6,7 +6,8 @@
     "dev": "tsx watch src/index.ts",
     "build": "tsc",
     "start": "node dist/index.js",
-    "seed": "tsx src/scripts/seed.ts"
+    "seed": "tsx src/scripts/seed.ts",
+    "seed:catalog": "tsx src/scripts/seedCatalog.ts"
   },
   "dependencies": {
     "cloudinary": "^2.11.0",
