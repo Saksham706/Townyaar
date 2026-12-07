@@ -1,0 +1,12 @@
+@import "tailwindcss";
+
+@theme {
+  --color-navy: #0F2C4C;
+  --color-saffron: #FF6B00;
+  --color-forest: #1B7A43;
+}
+
+.leaflet-container {
+  font-family: inherit;
+  z-index: 1;
+}

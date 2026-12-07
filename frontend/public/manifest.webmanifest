@@ -1,0 +1,9 @@
+{
+  "name": "TownYaar",
+  "short_name": "TownYaar",
+  "description": "Your Town. Your People. Your App. Local commerce & delivery platform.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#0F2C4C"
+}
