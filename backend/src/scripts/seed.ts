@@ -156,6 +156,12 @@ async function seed() {
       barcode: '8901262010016',
       categoryId: catDairy._id,
       description: 'Fresh pasteurized toned milk pouch',
+      imageUrl: '/assets/catalog/milk-studio.jpg',
+      images: [
+        '/assets/catalog/milk-studio.jpg',
+        '/assets/catalog/milk-glass-closeup.jpg',
+        '/assets/catalog/milk-specs.jpg',
+      ],
       defaultUnit: '500 ml',
       defaultVariants: [
         { label: '500 ml', mrpPaise: 2700 },
@@ -169,6 +175,12 @@ async function seed() {
       barcode: '8901058000290',
       categoryId: catGrocery._id,
       description: 'Classic Indian masala instant noodles',
+      imageUrl: '/assets/catalog/noodles-studio.jpg',
+      images: [
+        '/assets/catalog/noodles-studio.jpg',
+        '/assets/catalog/noodles-bowl-closeup.jpg',
+        '/assets/catalog/noodles-specs.jpg',
+      ],
       defaultUnit: '70 g',
       defaultVariants: [
         { label: '70 g (Single)', mrpPaise: 1400 },
@@ -182,6 +194,12 @@ async function seed() {
       barcode: '8904043901015',
       categoryId: catGrocery._id,
       description: 'Iodized cooking salt',
+      imageUrl: '/assets/catalog/oil-salt-angle2.jpg',
+      images: [
+        '/assets/catalog/oil-salt-angle2.jpg',
+        '/assets/catalog/salt-bowl-closeup.jpg',
+        '/assets/catalog/salt-specs.jpg',
+      ],
       defaultUnit: '1 kg',
       defaultVariants: [{ label: '1 kg', mrpPaise: 2800 }],
       tags: ['salt', 'staples'],
@@ -192,6 +210,13 @@ async function seed() {
       barcode: '8901725121105',
       categoryId: catGrocery._id,
       description: '100% whole wheat flour',
+      imageUrl: '/assets/catalog/atta-studio.jpg',
+      images: [
+        '/assets/catalog/atta-studio.jpg',
+        '/assets/catalog/atta-flour-closeup.jpg',
+        '/assets/catalog/atta-pack.jpg',
+        '/assets/catalog/atta-specs.jpg',
+      ],
       defaultUnit: '5 kg',
       defaultVariants: [
         { label: '5 kg', mrpPaise: 24500 },
@@ -205,6 +230,12 @@ async function seed() {
       barcode: '8901317500119',
       categoryId: catGrocery._id,
       description: 'Light & healthy cooking oil pouch',
+      imageUrl: '/assets/catalog/oil-salt-studio.jpg',
+      images: [
+        '/assets/catalog/oil-salt-studio.jpg',
+        '/assets/catalog/oil-bottle-closeup.jpg',
+        '/assets/catalog/oil-specs.jpg',
+      ],
       defaultUnit: '1 L',
       defaultVariants: [{ label: '1 L', mrpPaise: 14500 }],
       tags: ['oil', 'cooking'],
@@ -215,6 +246,12 @@ async function seed() {
       barcode: '8901052010226',
       categoryId: catGrocery._id,
       description: 'Assam CTC with gently rolled aromatic leaves',
+      imageUrl: '/assets/catalog/tea-pack.jpg',
+      images: [
+        '/assets/catalog/tea-pack.jpg',
+        '/assets/catalog/tea-specs.jpg',
+        '/assets/catalog/grocery-flatlay.jpg',
+      ],
       defaultUnit: '250 g',
       defaultVariants: [
         { label: '250 g', mrpPaise: 16500 },
@@ -228,6 +265,11 @@ async function seed() {
       barcode: '8901719101014',
       categoryId: catGrocery._id,
       description: 'India’s favorite tea-time biscuits',
+      imageUrl: '/assets/catalog/biscuits-pack.jpg',
+      images: [
+        '/assets/catalog/biscuits-pack.jpg',
+        '/assets/catalog/grocery-flatlay.jpg',
+      ],
       defaultUnit: '250 g',
       defaultVariants: [
         { label: '80 g', mrpPaise: 1000 },
@@ -241,6 +283,12 @@ async function seed() {
       barcode: '8901262150125',
       categoryId: catDairy._id,
       description: 'Utterly butterly delicious salted butter',
+      imageUrl: '/assets/catalog/butter-studio.jpg',
+      images: [
+        '/assets/catalog/butter-studio.jpg',
+        '/assets/catalog/butter-slice-closeup.jpg',
+        '/assets/catalog/butter-specs.jpg',
+      ],
       defaultUnit: '100 g',
       defaultVariants: [
         { label: '100 g', mrpPaise: 5800 },
@@ -254,6 +302,12 @@ async function seed() {
       barcode: '8906017290018',
       categoryId: catGrocery._id,
       description: 'Packaged drinking water',
+      imageUrl: '/assets/catalog/water-bottle-closeup.jpg',
+      images: [
+        '/assets/catalog/water-bottle-closeup.jpg',
+        '/assets/catalog/beverages-studio.jpg',
+        '/assets/catalog/water-specs.jpg',
+      ],
       defaultUnit: '1 L',
       defaultVariants: [
         { label: '1 L', mrpPaise: 2000 },
@@ -267,6 +321,12 @@ async function seed() {
       barcode: '8909000100011',
       categoryId: catBakery._id,
       description: 'Roasted khoya fudge coated with white sugar balls',
+      imageUrl: '/assets/catalog/bal-mithai-studio.jpg',
+      images: [
+        '/assets/catalog/bal-mithai-studio.jpg',
+        '/assets/catalog/bal-mithai-closeup.jpg',
+        '/assets/catalog/bal-mithai-specs.jpg',
+      ],
       defaultUnit: '250 g',
       defaultVariants: [
         { label: '250 g', mrpPaise: 16000 },
@@ -281,6 +341,11 @@ async function seed() {
       barcode: '8909000100028',
       categoryId: catBakery._id,
       description: 'Rich eggless dark chocolate layered cake',
+      imageUrl: '/assets/catalog/cake-pack.jpg',
+      images: [
+        '/assets/catalog/cake-pack.jpg',
+        '/assets/catalog/cake-specs.jpg',
+      ],
       defaultUnit: '500 g',
       defaultVariants: [
         { label: '500 g', mrpPaise: 45000 },
@@ -293,6 +358,12 @@ async function seed() {
       brand: 'Corbett Kitchen',
       categoryId: catRestaurant._id,
       description: 'Cottage cheese cubes simmered in rich creamy tomato gravy',
+      imageUrl: '/assets/catalog/curry-pack.jpg',
+      images: [
+        '/assets/catalog/curry-pack.jpg',
+        '/assets/catalog/paneer-cubes-closeup.jpg',
+        '/assets/catalog/curry-specs.jpg',
+      ],
       defaultUnit: 'Full Plate',
       defaultVariants: [
         { label: 'Half Plate', mrpPaise: 15000 },
@@ -305,6 +376,11 @@ async function seed() {
       brand: 'Corbett Kitchen',
       categoryId: catRestaurant._id,
       description: 'Tandoori flatbread brushed with garlic butter',
+      imageUrl: '/assets/catalog/naan-pack.jpg',
+      images: [
+        '/assets/catalog/naan-pack.jpg',
+        '/assets/catalog/curry-specs.jpg',
+      ],
       defaultUnit: '1 pc',
       defaultVariants: [
         { label: '1 pc', mrpPaise: 5500 },
@@ -318,6 +394,12 @@ async function seed() {
       barcode: '8902519001122',
       categoryId: catStationery._id,
       description: '180 pages ruled A4 notebook',
+      imageUrl: '/assets/catalog/notebook-studio.jpg',
+      images: [
+        '/assets/catalog/notebook-studio.jpg',
+        '/assets/catalog/notebook-pages-closeup.jpg',
+        '/assets/catalog/notebook-specs.jpg',
+      ],
       defaultUnit: '1 pc',
       defaultVariants: [{ label: '180 Pages', mrpPaise: 8500 }],
       tags: ['notebook', 'school', 'stationery'],
@@ -443,6 +525,7 @@ async function seed() {
         barcode: m.barcode,
         description: m.description,
         imageUrl: m.imageUrl,
+        images: m.images || (m.imageUrl ? [m.imageUrl] : []),
         variants: m.defaultVariants.map((v) => ({
           label: v.label,
           mrpPaise: v.mrpPaise,
@@ -466,6 +549,8 @@ async function seed() {
       name: m.name,
       brand: m.brand,
       description: m.description,
+      imageUrl: m.imageUrl,
+      images: m.images || (m.imageUrl ? [m.imageUrl] : []),
       variants: m.defaultVariants.map((v) => ({
         label: v.label,
         mrpPaise: v.mrpPaise,
@@ -489,6 +574,8 @@ async function seed() {
       brand: m.brand,
       barcode: m.barcode,
       description: m.description,
+      imageUrl: m.imageUrl,
+      images: m.images || (m.imageUrl ? [m.imageUrl] : []),
       variants: m.defaultVariants.map((v) => ({
         label: v.label,
         mrpPaise: v.mrpPaise,

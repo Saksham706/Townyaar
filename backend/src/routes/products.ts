@@ -107,7 +107,13 @@ router.post('/link-master', requireAuth, requireRole('store_owner', 'city_manage
       brand: master.brand,
       barcode: master.barcode,
       description: master.description,
-      imageUrl: master.imageUrl,
+      imageUrl: master.imageUrl || (master.images?.[0] ?? ''),
+      images:
+        master.images && master.images.length
+          ? master.images
+          : master.imageUrl
+            ? [master.imageUrl]
+            : [],
       variants,
       isAvailable: true,
     });
@@ -129,6 +135,7 @@ router.post('/', requireAuth, requireRole('store_owner', 'city_manager', 'super_
         barcode: z.string().optional(),
         description: z.string().default(''),
         imageUrl: z.string().default(''),
+        images: z.array(z.string().trim()).default([]),
         variants: z
           .array(
             z.object({
@@ -145,6 +152,10 @@ router.post('/', requireAuth, requireRole('store_owner', 'city_manager', 'super_
 
     const store = await assertStoreAccess(data.storeId, req);
 
+    const cleanedImages = data.images.filter(Boolean);
+    const primaryImg = data.imageUrl || cleanedImages[0] || '';
+    const finalImages = cleanedImages.length ? cleanedImages : primaryImg ? [primaryImg] : [];
+
     const product = await StoreProduct.create({
       storeId: store._id,
       cityId: store.cityId,
@@ -153,7 +164,8 @@ router.post('/', requireAuth, requireRole('store_owner', 'city_manager', 'super_
       brand: data.brand,
       barcode: data.barcode || undefined,
       description: data.description,
-      imageUrl: data.imageUrl,
+      imageUrl: primaryImg,
+      images: finalImages,
       variants: data.variants,
       isAvailable: true,
     });
@@ -198,6 +210,15 @@ router.post('/bulk-csv', requireAuth, requireRole('store_owner', 'city_manager',
         if (already) continue;
       }
 
+      const masterImages =
+        master?.images && master.images.length
+          ? master.images
+          : master?.imageUrl
+            ? [master.imageUrl]
+            : [];
+      const rowImg = (row.image_url || '').trim();
+      const finalImages = masterImages.length ? masterImages : rowImg ? [rowImg] : [];
+
       await StoreProduct.create({
         storeId: store._id,
         cityId: store.cityId,
@@ -207,7 +228,8 @@ router.post('/bulk-csv', requireAuth, requireRole('store_owner', 'city_manager',
         brand: master?.brand || row.brand || 'Local',
         barcode,
         description: master?.description || row.description || '',
-        imageUrl: master?.imageUrl || row.image_url || '',
+        imageUrl: master?.imageUrl || rowImg || '',
+        images: finalImages,
         variants: [{ label, mrpPaise, pricePaise, stock, isAvailable: true }],
         isAvailable: true,
       });
@@ -244,6 +266,7 @@ router.patch('/:id', requireAuth, requireRole('store_owner', 'city_manager', 'su
         name: z.string().min(2).optional(),
         description: z.string().optional(),
         imageUrl: z.string().optional(),
+        images: z.array(z.string().trim()).optional(),
         isAvailable: z.boolean().optional(),
         variants: z
           .array(

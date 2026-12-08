@@ -60,6 +60,7 @@ export function CustomerPanel() {
   const [activeStore, setActiveStore] = useState<Store | null>(null);
   const [storeProducts, setStoreProducts] = useState<StoreProduct[]>([]);
   const [selectedVariantMap, setSelectedVariantMap] = useState<Record<string, string>>({});
+  const [cardImgMap, setCardImgMap] = useState<Record<string, number>>({});
 
   const [addresses, setAddresses] = useState<Address[]>([]);
   const [selectedAddressId, setSelectedAddressId] = useState<string>('');
@@ -328,6 +329,11 @@ export function CustomerPanel() {
     const inCart = cartItems.find(
       (c) => c.storeProductId === prod._id && c.variantId === variant._id
     );
+    const gallery = Array.from(
+      new Set([...(prod.images || []), prod.imageUrl].map((s) => (s || '').trim()).filter(Boolean))
+    );
+    const activeImgIdx = Math.min(cardImgMap[prod._id] ?? 0, Math.max(0, gallery.length - 1));
+    const activeImg = gallery[activeImgIdx] || '';
 
     return (
       <div
@@ -338,8 +344,8 @@ export function CustomerPanel() {
       >
         <div>
           <div className="relative mb-2.5 flex h-28 items-center justify-center rounded-xl bg-slate-50 overflow-hidden">
-            {prod.imageUrl ? (
-              <img src={prod.imageUrl} alt={prod.name} className="h-full w-full object-contain p-2" />
+            {activeImg ? (
+              <img src={activeImg} alt={prod.name} className="h-full w-full object-contain p-2" />
             ) : (
               <span className="text-3xl">🛍️</span>
             )}
@@ -347,6 +353,24 @@ export function CustomerPanel() {
               <span className="absolute left-2 top-2 rounded-md bg-blue-600 px-1.5 py-0.5 text-[10px] font-extrabold text-white">
                 {discountPct}% OFF
               </span>
+            )}
+            {gallery.length > 1 && (
+              <div className="absolute bottom-1.5 right-1.5 flex items-center gap-1 rounded-full bg-white/95 px-1.5 py-1 shadow-xs">
+                {gallery.map((_, idx) => (
+                  <button
+                    key={`${prod._id}-dot-${idx}`}
+                    type="button"
+                    aria-label={`Photo ${idx + 1}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setCardImgMap((m) => ({ ...m, [prod._id]: idx }));
+                    }}
+                    className={`h-1.5 rounded-full transition-all cursor-pointer ${
+                      idx === activeImgIdx ? 'w-3.5 bg-[#FF5A00]' : 'w-1.5 bg-slate-300 hover:bg-slate-400'
+                    }`}
+                  />
+                ))}
+              </div>
             )}
             <span className="absolute bottom-1.5 left-1.5 inline-flex items-center gap-0.5 rounded-md bg-white/95 px-1.5 py-0.5 text-[10px] font-extrabold text-navy shadow-xs">
               <Zap className="w-2.5 h-2.5 text-saffron fill-saffron" />

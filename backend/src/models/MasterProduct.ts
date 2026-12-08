@@ -12,6 +12,7 @@ export interface IMasterProduct extends Document {
   categoryId: Types.ObjectId;
   description: string;
   imageUrl: string;
+  images: string[];
   defaultUnit: string;
   defaultVariants: IMasterVariant[];
   tags: string[];
@@ -36,6 +37,7 @@ const MasterProductSchema = new Schema<IMasterProduct>(
     categoryId: { type: Schema.Types.ObjectId, ref: 'Category', required: true, index: true },
     description: { type: String, default: '' },
     imageUrl: { type: String, default: '' },
+    images: { type: [String], default: [] },
     defaultUnit: { type: String, default: '1 pc', trim: true },
     defaultVariants: { type: [MasterVariantSchema], default: [] },
     tags: { type: [String], default: [] },
