@@ -19,6 +19,7 @@ export interface IStoreProduct extends Document {
   barcode?: string;
   description: string;
   imageUrl: string;
+  images: string[];
   variants: IProductVariant[];
   isAvailable: boolean;
   createdAt: Date;
@@ -44,6 +45,7 @@ const StoreProductSchema = new Schema<IStoreProduct>(
     barcode: { type: String, trim: true },
     description: { type: String, default: '' },
     imageUrl: { type: String, default: '' },
+    images: { type: [String], default: [] },
     variants: { type: [ProductVariantSchema], required: true },
     isAvailable: { type: Boolean, default: true },
   },

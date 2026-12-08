@@ -150,6 +150,7 @@ const DEFAULT_MASTER_FORM = {
   mrpRupees: '',
   description: '',
   imageUrl: '',
+  imagesText: '',
 };
 
 export function AdminPanel() {
@@ -200,6 +201,7 @@ export function AdminPanel() {
   // Data state
   const [analytics, setAnalytics] = useState<PlatformAnalytics | null>(null);
   const [masterItems, setMasterItems] = useState<MasterProduct[]>([]);
+  const [masterImgIndex, setMasterImgIndex] = useState<Record<string, number>>({});
   const [masterSearch, setMasterSearch] = useState('');
   const [categories, setCategories] = useState<Category[]>([]);
   const [cities, setCities] = useState<City[]>([]);
@@ -499,7 +501,18 @@ export function AdminPanel() {
     setUploading(true);
     try {
       const url = await uploadImageFile(file);
-      setMasterForm((p) => ({ ...p, imageUrl: url }));
+      setMasterForm((p) => {
+        const extra = p.imagesText
+          .split(/[\n,]+/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+        const merged = Array.from(new Set([p.imageUrl.trim(), url, ...extra].filter(Boolean)));
+        return {
+          ...p,
+          imageUrl: merged[0] || url,
+          imagesText: merged.slice(1).join('\n'),
+        };
+      });
       showToast('Uploaded image to Cloudinary!');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Upload failed');
@@ -522,6 +535,9 @@ export function AdminPanel() {
         ? item.categoryId._id
         : item.categoryId || '';
     const firstVar = item.defaultVariants[0];
+    const allImgs = Array.from(
+      new Set([item.imageUrl, ...(item.images || [])].map((s) => (s || '').trim()).filter(Boolean))
+    );
     setMasterForm({
       id: item._id,
       name: item.name,
@@ -531,7 +547,8 @@ export function AdminPanel() {
       defaultUnit: firstVar?.label || item.defaultUnit || '1 pc',
       mrpRupees: firstVar ? String(firstVar.mrpPaise / 100) : '0',
       description: item.description || '',
-      imageUrl: item.imageUrl || '',
+      imageUrl: allImgs[0] || '',
+      imagesText: allImgs.slice(1).join('\n'),
     });
     setActiveDrawer('master');
   };
@@ -543,6 +560,13 @@ export function AdminPanel() {
     try {
       const unitLabel = masterForm.defaultUnit.trim() || '1 pc';
       const mrpPaise = Math.max(0, Math.round(Number(masterForm.mrpRupees || 0) * 100));
+      const allImgs = Array.from(
+        new Set(
+          [masterForm.imageUrl.trim(), ...masterForm.imagesText.split(/[\n,|]+/)]
+            .map((s) => s.trim())
+            .filter(Boolean)
+        )
+      );
       const payload = {
         name: masterForm.name.trim(),
         brand: masterForm.brand.trim() || 'Generic',
@@ -550,7 +574,8 @@ export function AdminPanel() {
         categoryId: masterForm.categoryId,
         defaultUnit: unitLabel,
         description: masterForm.description.trim(),
-        imageUrl: masterForm.imageUrl.trim(),
+        imageUrl: allImgs[0] || '',
+        images: allImgs,
         defaultVariants: [{ label: unitLabel, mrpPaise }],
       };
       if (masterForm.id) {
@@ -1597,18 +1622,64 @@ export function AdminPanel() {
               <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
                 {masterItems.map((m) => {
                   const cat = m.categoryId && typeof m.categoryId === 'object' ? m.categoryId : null;
+                  const gallery = Array.from(
+                    new Set(
+                      [...(m.images || []), m.imageUrl]
+                        .map((s) => (s || '').trim())
+                        .filter(Boolean)
+                    )
+                  );
+                  const activeIdx = Math.min(
+                    masterImgIndex[m._id] ?? 0,
+                    Math.max(0, gallery.length - 1)
+                  );
+                  const activeSrc = gallery[activeIdx] || '';
                   return (
                     <div
                       key={m._id}
-                      className="ty-surface-soft ty-card-interactive rounded-xl p-3.5 flex items-start justify-between gap-2"
+                      className="ty-surface-soft ty-card-interactive rounded-xl p-3.5 flex items-start justify-between gap-2.5"
                     >
                       <div className="flex gap-3 min-w-0">
-                        {m.imageUrl && (
-                          <img
-                            src={m.imageUrl}
-                            alt={m.name}
-                            className="h-12 w-12 rounded-lg object-cover shrink-0 border border-orange-200/60 dark:border-[#D4AF37]/25"
-                          />
+                        {gallery.length > 0 && (
+                          <div className="shrink-0 space-y-1.5">
+                            <div className="relative h-16 w-16 rounded-xl bg-white dark:bg-[#111116] border border-orange-200/70 dark:border-[#D4AF37]/30 overflow-hidden flex items-center justify-center p-1">
+                              <img
+                                src={activeSrc}
+                                alt={m.name}
+                                className="h-full w-full object-contain rounded-lg"
+                              />
+                              {gallery.length > 1 && (
+                                <span className="absolute bottom-0.5 right-0.5 rounded bg-black/70 px-1 py-0.2 text-[9px] font-bold text-white tabular-nums">
+                                  {activeIdx + 1}/{gallery.length}
+                                </span>
+                              )}
+                            </div>
+                            {gallery.length > 1 && (
+                              <div className="flex items-center gap-1 flex-wrap max-w-16">
+                                {gallery.map((imgUrl, idx) => (
+                                  <button
+                                    key={`${m._id}-thumb-${idx}`}
+                                    type="button"
+                                    onClick={() =>
+                                      setMasterImgIndex((prev) => ({ ...prev, [m._id]: idx }))
+                                    }
+                                    title={`View photo ${idx + 1}`}
+                                    className={`h-4 w-4 rounded border overflow-hidden cursor-pointer transition ${
+                                      idx === activeIdx
+                                        ? 'border-[#FF5A00] dark:border-[#F5C451] ring-1 ring-[#FF5A00]/50 dark:ring-[#F5C451]/50'
+                                        : 'border-orange-200/60 dark:border-zinc-700 opacity-70 hover:opacity-100'
+                                    }`}
+                                  >
+                                    <img
+                                      src={imgUrl}
+                                      alt={`${m.name} view ${idx + 1}`}
+                                      className="h-full w-full object-cover"
+                                    />
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+                          </div>
                         )}
                         <div className="min-w-0">
                           <div className="text-[10px] font-bold uppercase text-slate-500 dark:text-zinc-400">
@@ -1622,6 +1693,11 @@ export function AdminPanel() {
                               .map((v) => `${v.label}: ${formatINR(v.mrpPaise, currency)}`)
                               .join(' | ')}
                           </div>
+                          {gallery.length > 1 && (
+                            <div className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-300 mt-1">
+                              {gallery.length} catalog images
+                            </div>
+                          )}
                         </div>
                       </div>
                       <div className="flex items-center gap-0.5 shrink-0">
@@ -2707,14 +2783,79 @@ export function AdminPanel() {
             </div>
             <div className="sm:col-span-2">
               <label className="block text-[11px] font-bold text-slate-600 dark:text-zinc-300 mb-1">
-                Image URL (optional)
+                Primary Cover Image URL (or /assets/catalog/...)
               </label>
               <input
-                placeholder="https://... (or upload via Cloudinary below)"
+                placeholder="/assets/catalog/milk-studio.jpg or https://..."
                 value={masterForm.imageUrl}
                 onChange={(e) => setMasterForm({ ...masterForm, imageUrl: e.target.value })}
                 className="ty-input w-full rounded-xl px-3 py-2 text-xs"
               />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="block text-[11px] font-bold text-slate-600 dark:text-zinc-300 mb-1">
+                Additional Gallery Images (Amazon-style, one URL per line)
+              </label>
+              <textarea
+                rows={3}
+                placeholder="/assets/catalog/milk-glass-closeup.jpg&#10;/assets/catalog/milk-specs.jpg"
+                value={masterForm.imagesText}
+                onChange={(e) => setMasterForm({ ...masterForm, imagesText: e.target.value })}
+                className="ty-input w-full rounded-xl px-3 py-2 text-xs font-mono"
+              />
+              {(() => {
+                const previewList = Array.from(
+                  new Set(
+                    [masterForm.imageUrl.trim(), ...masterForm.imagesText.split(/[\n,|]+/)]
+                      .map((s) => s.trim())
+                      .filter(Boolean)
+                  )
+                );
+                if (previewList.length === 0) return null;
+                return (
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    {previewList.map((imgUrl, idx) => (
+                      <div
+                        key={`master-preview-${idx}`}
+                        className="relative group h-14 w-14 rounded-xl bg-white dark:bg-[#111116] border border-orange-200/80 dark:border-[#D4AF37]/35 overflow-hidden p-1"
+                      >
+                        <img
+                          src={imgUrl}
+                          alt={`Gallery preview ${idx + 1}`}
+                          onClick={() => {
+                            const others = previewList.filter((_, i) => i !== idx);
+                            setMasterForm({
+                              ...masterForm,
+                              imageUrl: imgUrl,
+                              imagesText: others.join('\n'),
+                            });
+                          }}
+                          title={idx === 0 ? 'Cover Image' : 'Click to make Cover Image'}
+                          className="h-full w-full object-contain rounded-lg cursor-pointer"
+                        />
+                        <span className="absolute left-0.5 top-0.5 rounded bg-black/65 px-1 text-[8px] font-bold text-white">
+                          {idx === 0 ? 'Cover' : idx + 1}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const remaining = previewList.filter((_, i) => i !== idx);
+                            setMasterForm({
+                              ...masterForm,
+                              imageUrl: remaining[0] || '',
+                              imagesText: remaining.slice(1).join('\n'),
+                            });
+                          }}
+                          title="Remove image"
+                          className="absolute right-0.5 top-0.5 h-4 w-4 rounded-full bg-rose-600 text-white text-[9px] font-bold leading-none flex items-center justify-center opacity-85 hover:opacity-100 cursor-pointer"
+                        >
+                          ×
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                );
+              })()}
             </div>
             <div className="sm:col-span-2">
               <label className="block text-[11px] font-bold text-slate-600 dark:text-zinc-300 mb-1">
@@ -2778,12 +2919,12 @@ export function AdminPanel() {
       >
         <form onSubmit={handleBulkMasterCsv} className="space-y-4">
           <div className="ty-surface-soft rounded-xl p-3 text-[11px] text-slate-600 dark:text-zinc-300 flex items-center justify-between gap-2">
-            <span>Headers: barcode,name,brand,category,variant,mrp_rupees</span>
+            <span>Headers: barcode,name,brand,category,variant,mrp_rupees,image_urls</span>
             <button
               type="button"
               onClick={() =>
                 setBulkCsv(
-                  'barcode,name,brand,category,variant,mrp_rupees\n8901058851298,Maggi 2-Minute Noodles,Nestle,Grocery & Kirana,70 g,14'
+                  'barcode,name,brand,category,variant,mrp_rupees,image_urls\n8901058851298,Maggi 2-Minute Noodles,Nestle,Snacks & Beverages,70 g,14,/assets/catalog/noodles-studio.jpg|/assets/catalog/noodles-bowl-closeup.jpg|/assets/catalog/noodles-specs.jpg'
                 )
               }
               className="font-bold text-[#FF5A00] dark:text-[#F5C451] hover:underline shrink-0 cursor-pointer"

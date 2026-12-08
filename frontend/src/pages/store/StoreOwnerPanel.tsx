@@ -141,6 +141,7 @@ export function StoreOwnerPanel() {
     stock: '25',
     description: '',
     imageUrl: '',
+    imagesText: '',
   });
 
   const [editProdForm, setEditProdForm] = useState({
@@ -148,6 +149,7 @@ export function StoreOwnerPanel() {
     name: '',
     description: '',
     imageUrl: '',
+    imagesText: '',
     isAvailable: true,
     variantId: '',
     variantLabel: '',
@@ -156,6 +158,7 @@ export function StoreOwnerPanel() {
     stock: '25',
   });
 
+  const [cardImgIdx, setCardImgIdx] = useState<Record<string, number>>({});
   const [csvText, setCsvText] = useState('');
   const [uploading, setUploading] = useState(false);
   const [busyAction, setBusyAction] = useState(false);
@@ -361,6 +364,13 @@ export function StoreOwnerPanel() {
     if (!activeStoreId) return;
     setBusyAction(true);
     try {
+      const allImgs = Array.from(
+        new Set(
+          [customProd.imageUrl.trim(), ...customProd.imagesText.split(/[\n,|]+/)]
+            .map((s) => s.trim())
+            .filter(Boolean)
+        )
+      );
       await apiFetch('/products', {
         method: 'POST',
         body: JSON.stringify({
@@ -368,7 +378,8 @@ export function StoreOwnerPanel() {
           name: customProd.name.trim(),
           brand: customProd.brand.trim() || 'Local',
           description: customProd.description.trim(),
-          imageUrl: customProd.imageUrl.trim(),
+          imageUrl: allImgs[0] || '',
+          images: allImgs,
           variants: [
             {
               label: customProd.variantLabel.trim() || '1 pc',
@@ -389,6 +400,7 @@ export function StoreOwnerPanel() {
         stock: '25',
         description: '',
         imageUrl: '',
+        imagesText: '',
       });
       setActiveDrawer(null);
       await loadStoreData();
@@ -402,11 +414,15 @@ export function StoreOwnerPanel() {
 
   const openEditProductDrawer = (p: StoreProduct) => {
     const firstVar = p.variants[0];
+    const allImgs = Array.from(
+      new Set([p.imageUrl, ...(p.images || [])].map((s) => (s || '').trim()).filter(Boolean))
+    );
     setEditProdForm({
       id: p._id,
       name: p.name,
       description: p.description || '',
-      imageUrl: p.imageUrl || '',
+      imageUrl: allImgs[0] || '',
+      imagesText: allImgs.slice(1).join('\n'),
       isAvailable: p.isAvailable,
       variantId: firstVar?._id || '',
       variantLabel: firstVar?.label || '1 pc',
@@ -445,12 +461,20 @@ export function StoreOwnerPanel() {
             },
           ];
 
+      const allImgs = Array.from(
+        new Set(
+          [editProdForm.imageUrl.trim(), ...editProdForm.imagesText.split(/[\n,|]+/)]
+            .map((s) => s.trim())
+            .filter(Boolean)
+        )
+      );
       await apiFetch(`/products/${editProdForm.id}`, {
         method: 'PATCH',
         body: JSON.stringify({
           name: editProdForm.name.trim(),
           description: editProdForm.description.trim(),
-          imageUrl: editProdForm.imageUrl.trim(),
+          imageUrl: allImgs[0] || '',
+          images: allImgs,
           isAvailable: editProdForm.isAvailable,
           variants: updatedVariants,
         }),
@@ -1450,18 +1474,51 @@ export function StoreOwnerPanel() {
             </div>
           ) : (
             <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
-              {filteredProducts.map((p) => (
+              {filteredProducts.map((p) => {
+                const gallery = Array.from(
+                  new Set([...(p.images || []), p.imageUrl].map((s) => (s || '').trim()).filter(Boolean))
+                );
+                const idx = Math.min(cardImgIdx[p._id] ?? 0, Math.max(0, gallery.length - 1));
+                const activeSrc = gallery[idx] || '';
+                return (
                 <div
                   key={p._id}
                   className="ty-card ty-card-interactive rounded-2xl p-4 flex items-center justify-between gap-3"
                 >
-                  <div className="flex items-center gap-3 min-w-0">
-                    {p.imageUrl && (
-                      <img
-                        src={p.imageUrl}
-                        alt={p.name}
-                        className="h-12 w-12 rounded-xl object-cover shrink-0 border border-orange-200/60 dark:border-[#D4AF37]/25"
-                      />
+                  <div className="flex items-start gap-3 min-w-0">
+                    {gallery.length > 0 && (
+                      <div className="shrink-0 space-y-1">
+                        <div className="relative h-14 w-14 rounded-xl bg-white dark:bg-[#111116] border border-orange-200/70 dark:border-[#D4AF37]/30 overflow-hidden p-1">
+                          <img
+                            src={activeSrc}
+                            alt={p.name}
+                            className="h-full w-full object-contain rounded-lg"
+                          />
+                          {gallery.length > 1 && (
+                            <span className="absolute bottom-0.5 right-0.5 rounded bg-black/70 px-1 text-[8px] font-bold text-white">
+                              {idx + 1}/{gallery.length}
+                            </span>
+                          )}
+                        </div>
+                        {gallery.length > 1 && (
+                          <div className="flex items-center gap-1 flex-wrap max-w-14">
+                            {gallery.map((imgUrl, i) => (
+                              <button
+                                key={`${p._id}-pthumb-${i}`}
+                                type="button"
+                                onClick={() => setCardImgIdx((m) => ({ ...m, [p._id]: i }))}
+                                className={`h-3.5 w-3.5 rounded border overflow-hidden cursor-pointer ${
+                                  i === idx
+                                    ? 'border-[#FF5A00] dark:border-[#F5C451]'
+                                    : 'border-orange-200/60 dark:border-zinc-700 opacity-70 hover:opacity-100'
+                                }`}
+                              >
+                                <img src={imgUrl} alt="" className="h-full w-full object-cover" />
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
                     )}
                     <div className="min-w-0">
                       <div className="text-[10px] font-bold uppercase text-slate-400 dark:text-zinc-500">
@@ -1498,7 +1555,8 @@ export function StoreOwnerPanel() {
                     </button>
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
@@ -1532,18 +1590,59 @@ export function StoreOwnerPanel() {
             {masterItems.map((item) => {
               const alreadyLinked = linkedMasterIds.has(item._id);
               const defaultRupees = ((item.defaultVariants[0]?.mrpPaise ?? 0) / 100).toString();
+              const gallery = Array.from(
+                new Set(
+                  [...(item.images || []), item.imageUrl]
+                    .map((s) => (s || '').trim())
+                    .filter(Boolean)
+                )
+              );
+              const idx = Math.min(
+                cardImgIdx[`master-${item._id}`] ?? 0,
+                Math.max(0, gallery.length - 1)
+              );
+              const activeSrc = gallery[idx] || '';
               return (
                 <div
                   key={item._id}
                   className="ty-card ty-card-interactive rounded-2xl p-4 flex flex-col justify-between gap-3"
                 >
                   <div className="flex gap-3">
-                    {item.imageUrl && (
-                      <img
-                        src={item.imageUrl}
-                        alt={item.name}
-                        className="h-14 w-14 rounded-xl object-cover shrink-0 border border-orange-200/60 dark:border-[#D4AF37]/25"
-                      />
+                    {gallery.length > 0 && (
+                      <div className="shrink-0 space-y-1.5">
+                        <div className="relative h-16 w-16 rounded-xl bg-white dark:bg-[#111116] border border-orange-200/70 dark:border-[#D4AF37]/30 overflow-hidden p-1">
+                          <img
+                            src={activeSrc}
+                            alt={item.name}
+                            className="h-full w-full object-contain rounded-lg"
+                          />
+                          {gallery.length > 1 && (
+                            <span className="absolute bottom-0.5 right-0.5 rounded bg-black/70 px-1 text-[8px] font-bold text-white">
+                              {idx + 1}/{gallery.length}
+                            </span>
+                          )}
+                        </div>
+                        {gallery.length > 1 && (
+                          <div className="flex items-center gap-1 flex-wrap max-w-16">
+                            {gallery.map((imgUrl, i) => (
+                              <button
+                                key={`m-${item._id}-${i}`}
+                                type="button"
+                                onClick={() =>
+                                  setCardImgIdx((m) => ({ ...m, [`master-${item._id}`]: i }))
+                                }
+                                className={`h-4 w-4 rounded border overflow-hidden cursor-pointer ${
+                                  i === idx
+                                    ? 'border-[#FF5A00] dark:border-[#F5C451]'
+                                    : 'border-orange-200/60 dark:border-zinc-700 opacity-70 hover:opacity-100'
+                                }`}
+                              >
+                                <img src={imgUrl} alt="" className="h-full w-full object-cover" />
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
                     )}
                     <div className="min-w-0">
                       <div className="flex items-center justify-between text-[11px] text-slate-400 dark:text-zinc-500 gap-2">
@@ -2306,13 +2405,25 @@ export function StoreOwnerPanel() {
             </div>
             <div className="sm:col-span-2">
               <label className="block text-[11px] font-bold text-slate-600 dark:text-zinc-300 mb-1">
-                Image URL (optional)
+                Cover Image URL (or /assets/catalog/...)
               </label>
               <input
-                placeholder="https://... (or upload via Cloudinary below)"
+                placeholder="/assets/catalog/milk-studio.jpg or https://..."
                 value={customProd.imageUrl}
                 onChange={(e) => setCustomProd({ ...customProd, imageUrl: e.target.value })}
                 className="ty-input w-full rounded-xl px-3 py-2 text-xs"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="block text-[11px] font-bold text-slate-600 dark:text-zinc-300 mb-1">
+                Additional Gallery Images (one URL per line)
+              </label>
+              <textarea
+                rows={2}
+                placeholder="/assets/catalog/milk-glass-closeup.jpg&#10;/assets/catalog/milk-specs.jpg"
+                value={customProd.imagesText}
+                onChange={(e) => setCustomProd({ ...customProd, imagesText: e.target.value })}
+                className="ty-input w-full rounded-xl px-3 py-2 text-xs font-mono"
               />
             </div>
             <div className="sm:col-span-2">
@@ -2340,11 +2451,24 @@ export function StoreOwnerPanel() {
                   type="file"
                   accept="image/*"
                   className="hidden"
-                  onChange={(e) => {
+                    onChange={(e) => {
                     const f = e.target.files?.[0];
                     if (f)
                       handleImageUpload(f, (url) =>
-                        setCustomProd({ ...customProd, imageUrl: url })
+                        setCustomProd((prev) => {
+                          const extra = prev.imagesText
+                            .split(/[\n,|]+/)
+                            .map((s) => s.trim())
+                            .filter(Boolean);
+                          const merged = Array.from(
+                            new Set([prev.imageUrl.trim(), url, ...extra].filter(Boolean))
+                          );
+                          return {
+                            ...prev,
+                            imageUrl: merged[0] || url,
+                            imagesText: merged.slice(1).join('\n'),
+                          };
+                        })
                       );
                   }}
                 />
@@ -2452,13 +2576,25 @@ export function StoreOwnerPanel() {
           </div>
           <div>
             <label className="block text-[11px] font-bold text-slate-600 dark:text-zinc-300 mb-1">
-              Image URL
+              Cover Image URL
             </label>
             <input
-              placeholder="https://... (optional)"
+              placeholder="/assets/catalog/milk-studio.jpg or https://..."
               value={editProdForm.imageUrl}
               onChange={(e) => setEditProdForm({ ...editProdForm, imageUrl: e.target.value })}
               className="ty-input w-full rounded-xl px-3 py-2 text-xs"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] font-bold text-slate-600 dark:text-zinc-300 mb-1">
+              Additional Gallery Images (one URL per line)
+            </label>
+            <textarea
+              rows={2}
+              placeholder="/assets/catalog/milk-glass-closeup.jpg&#10;/assets/catalog/milk-specs.jpg"
+              value={editProdForm.imagesText}
+              onChange={(e) => setEditProdForm({ ...editProdForm, imagesText: e.target.value })}
+              className="ty-input w-full rounded-xl px-3 py-2 text-xs font-mono"
             />
           </div>
           <div>

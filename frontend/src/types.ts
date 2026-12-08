@@ -73,6 +73,7 @@ export interface MasterProduct {
   categoryId: Category | string;
   description: string;
   imageUrl: string;
+  images?: string[];
   defaultUnit: string;
   defaultVariants: Array<{ label: string; mrpPaise: number }>;
   tags: string[];
@@ -138,6 +139,7 @@ export interface StoreProduct {
   barcode?: string;
   description: string;
   imageUrl: string;
+  images?: string[];
   variants: ProductVariant[];
   isAvailable: boolean;
 }

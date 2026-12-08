@@ -15,6 +15,7 @@ const masterProductSchema = z.object({
   categoryId: z.string(),
   description: z.string().default(''),
   imageUrl: z.string().default(''),
+  images: z.array(z.string().trim()).default([]),
   defaultUnit: z.string().default('1 pc'),
   defaultVariants: z
     .array(
@@ -67,7 +68,18 @@ router.get('/barcode/:code', async (req, res, next) => {
 router.post('/', requireAuth, requireRole('super_admin', 'city_manager'), async (req, res, next) => {
   try {
     const data = masterProductSchema.parse(req.body);
-    const payload: Record<string, unknown> = { ...data };
+    const cleanedImages = data.images.filter(Boolean);
+    const primaryImage = data.imageUrl || cleanedImages[0] || '';
+    const finalImages = cleanedImages.length
+      ? cleanedImages
+      : primaryImage
+        ? [primaryImage]
+        : [];
+    const payload: Record<string, unknown> = {
+      ...data,
+      imageUrl: primaryImage,
+      images: finalImages,
+    };
     if (!payload.barcode) delete payload.barcode;
     if (!data.defaultVariants.length) {
       payload.defaultVariants = [{ label: data.defaultUnit || '1 pc', mrpPaise: 5000 }];
@@ -84,6 +96,15 @@ router.patch('/:id', requireAuth, requireRole('super_admin', 'city_manager'), as
   try {
     const data = masterProductSchema.partial().parse(req.body);
     const payload: Record<string, unknown> = { ...data };
+    if (data.images !== undefined) {
+      const cleanedImages = data.images.filter(Boolean);
+      payload.images = cleanedImages;
+      if (!data.imageUrl) {
+        payload.imageUrl = cleanedImages[0] || '';
+      }
+    } else if (data.imageUrl !== undefined) {
+      payload.imageUrl = data.imageUrl;
+    }
     if (payload.barcode === '') payload.barcode = undefined;
     const item = await MasterProduct.findByIdAndUpdate(req.params.id, payload, { new: true }).populate(
       'categoryId',
@@ -144,12 +165,25 @@ router.post('/bulk-csv', requireAuth, requireRole('super_admin', 'city_manager')
       const mrpRupees = Number(row.mrp_rupees || row.mrp || 50);
       const mrpPaise = Math.max(0, Math.round((Number.isFinite(mrpRupees) ? mrpRupees : 50) * 100));
 
+      const rawMulti = row.image_urls || row.images || '';
+      const parsedImages = rawMulti
+        .split(/[|;]/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const primaryImg = (row.image_url || '').trim() || parsedImages[0] || '';
+      const finalImages = parsedImages.length
+        ? parsedImages
+        : primaryImg
+          ? [primaryImg]
+          : [];
+
       const docData: Record<string, unknown> = {
         name,
         brand,
         categoryId,
         description: row.description || '',
-        imageUrl: row.image_url || '',
+        imageUrl: primaryImg,
+        images: finalImages,
         defaultUnit: variantLabel,
         defaultVariants: [{ label: variantLabel, mrpPaise }],
         isActive: true,
