@@ -50,7 +50,12 @@ export function getRoleLoginPath(role?: UserRole): string {
   }
 }
 
+export type ThemeMode = 'light' | 'dark';
+
 interface AppContextValue {
+  theme: ThemeMode;
+  setTheme: (theme: ThemeMode) => void;
+  toggleTheme: () => void;
   user: User | null;
   loadingAuth: boolean;
   cities: City[];
@@ -77,6 +82,10 @@ interface AppContextValue {
 const AppContext = createContext<AppContextValue | null>(null);
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
+  const [theme, setThemeState] = useState<ThemeMode>(() => {
+    const saved = localStorage.getItem('ty_theme');
+    return saved === 'dark' ? 'dark' : 'light';
+  });
   const [user, setUser] = useState<User | null>(null);
   const [loadingAuth, setLoadingAuth] = useState(true);
   const [cities, setCities] = useState<City[]>([]);
@@ -96,6 +105,28 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   });
   const [socket, setSocket] = useState<Socket | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+
+  const setTheme = useCallback((next: ThemeMode) => {
+    setThemeState(next);
+    localStorage.setItem('ty_theme', next);
+  }, []);
+
+  const toggleTheme = useCallback(() => {
+    setThemeState((prev) => {
+      const next: ThemeMode = prev === 'dark' ? 'light' : 'dark';
+      localStorage.setItem('ty_theme', next);
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    if (theme === 'dark') {
+      root.classList.add('dark');
+    } else {
+      root.classList.remove('dark');
+    }
+  }, [theme]);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -249,6 +280,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   return (
     <AppContext.Provider
       value={{
+        theme,
+        setTheme,
+        toggleTheme,
         user,
         loadingAuth,
         cities,

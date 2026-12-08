@@ -26,6 +26,8 @@ import { useApp } from '../../context/AppContext';
 import { Address, Category, Order, Store, StoreProduct } from '../../types';
 import { LeafletMapPicker } from '../../components/LeafletMapPicker';
 import { StatusBadge } from '../../components/StatusBadge';
+import { BrandLogo } from '../../components/BrandLogo';
+import { ThemeToggle } from '../../components/ThemeToggle';
 
 export function CustomerPanel() {
   const {
@@ -120,9 +122,12 @@ export function CustomerPanel() {
     // Filter products to approved/open stores and selected category
     const approvedStoreIds = new Set(sData.stores.map((s) => s._id));
     const filteredProds = pData.products.filter((p) => {
-      const storeObj = typeof p.storeId === 'object' ? p.storeId : null;
-      const storeId = storeObj ? storeObj._id : String(p.storeId);
-      const catId = typeof p.categoryId === 'object' ? p.categoryId._id : String(p.categoryId);
+      const storeObj = p.storeId && typeof p.storeId === 'object' ? p.storeId : null;
+      const storeId = storeObj ? storeObj._id : String(p.storeId || '');
+      const catId =
+        p.categoryId && typeof p.categoryId === 'object'
+          ? p.categoryId._id
+          : String(p.categoryId || '');
       const matchesStore = approvedStoreIds.has(storeId) || (!selectedCategory && (!storeObj || storeObj.isApproved !== false));
       const matchesCat = !selectedCategory || catId === selectedCategory || (storeObj && approvedStoreIds.has(storeId));
       return matchesStore && matchesCat;
@@ -432,32 +437,19 @@ export function CustomerPanel() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col">
+    <div className="min-h-screen ty-canvas flex flex-col transition-colors duration-300">
       {/* Blinkit-Style Sticky Header */}
-      <header className="sticky top-0 z-40 border-b border-slate-200 bg-white shadow-2xs">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3">
+      <header className="sticky top-0 z-40 min-h-[72px] flex items-center border-b border-orange-200/80 dark:border-[#D4AF37]/25 bg-[#FFF6EE]/92 dark:bg-[#0B0B0F]/92 backdrop-blur-md shadow-[0_4px_18px_rgba(255,90,0,0.08)] dark:shadow-[0_6px_24px_rgba(0,0,0,0.75)]">
+        <div className="mx-auto w-full flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-2.5">
           <div className="flex items-center gap-4">
             <button
               onClick={() => {
                 setView('shop');
                 setActiveStore(null);
               }}
-              className="flex items-center gap-2.5 text-left"
+              className="flex items-center gap-2 text-left cursor-pointer hover:opacity-95 transition"
             >
-              <img
-                src="/Logo_wihtout_Background.png"
-                alt={platformConfig?.brandName || 'TownYaar'}
-                className="h-10 w-10 object-contain shrink-0"
-              />
-              <div className="hidden sm:block">
-                <div className="text-lg font-black tracking-tight leading-none">
-                  <span className="text-navy">Town</span>
-                  <span className="text-saffron">Yaar</span>
-                </div>
-                <div className="text-[10px] font-bold text-[#0C831F] flex items-center gap-1 mt-0.5">
-                  <Zap className="w-3 h-3 fill-[#0C831F]" /> Delivery in minutes
-                </div>
-              </div>
+              <BrandLogo size="md" />
             </button>
 
             {cities.length > 0 && (
@@ -495,6 +487,7 @@ export function CustomerPanel() {
 
           {/* Account + Orders + Green Cart Pill */}
           <div className="order-2 md:order-3 flex items-center gap-2">
+            <ThemeToggle compact />
             {user ? (
               <div className="flex items-center gap-1.5">
                 <button
@@ -1194,14 +1187,10 @@ export function CustomerPanel() {
       )}
 
       {/* Branded Footer */}
-      <footer className="border-t border-slate-200 bg-white mt-10">
+      <footer className="border-t border-orange-200/80 dark:border-[#D4AF37]/25 bg-[#FFF6EE]/90 dark:bg-[#0B0B0F]/95 mt-10">
         <div className="mx-auto max-w-7xl px-4 py-6 flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3">
-            <img
-              src="/TownYaar_Horizontal_WithoutBackground.png"
-              alt={platformConfig?.brandName || 'TownYaar'}
-              className="h-12 w-auto object-contain"
-            />
+            <BrandLogo size="md" />
           </div>
           <div className="flex flex-wrap items-center gap-4 text-xs text-slate-500">
             <Link to="/store-owner/login" className="hover:text-navy font-semibold">

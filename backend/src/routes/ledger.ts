@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { LedgerEntry } from '../models/LedgerEntry';
 import { Store } from '../models/Store';
 import { User } from '../models/User';
+import { City } from '../models/City';
 import { AuthRequest, requireAuth, requireRole } from '../middleware/auth';
 import { AppError } from '../middleware/errorHandler';
 
@@ -73,11 +74,15 @@ router.post('/rider-deposit', requireAuth, requireRole('city_manager', 'super_ad
     const settleAmount = Math.min(amountPaise, rider.riderProfile.cashInHandPaise);
     if (settleAmount <= 0) throw new AppError('Rider has zero cash-in-hand to settle', 400);
 
+    const cityId =
+      rider.cityId || req.user!.cityId || (await City.findOne().select('_id').lean())?._id;
+    if (!cityId) throw new AppError('Rider has no assigned city for ledger entry', 400);
+
     rider.riderProfile.cashInHandPaise -= settleAmount;
     await rider.save();
 
     const entry = await LedgerEntry.create({
-      cityId: rider.cityId || req.user!.cityId,
+      cityId,
       entityType: 'rider',
       entityId: rider._id,
       entryType: 'RIDER_CASH_DEPOSITED',
@@ -112,11 +117,15 @@ router.post('/rider-payout', requireAuth, requireRole('city_manager', 'super_adm
     const settleAmount = Math.min(amountPaise, rider.riderProfile.earningsBalancePaise);
     if (settleAmount <= 0) throw new AppError('Rider has zero earnings balance', 400);
 
+    const cityId =
+      rider.cityId || req.user!.cityId || (await City.findOne().select('_id').lean())?._id;
+    if (!cityId) throw new AppError('Rider has no assigned city for ledger entry', 400);
+
     rider.riderProfile.earningsBalancePaise -= settleAmount;
     await rider.save();
 
     const entry = await LedgerEntry.create({
-      cityId: rider.cityId || req.user!.cityId,
+      cityId,
       entityType: 'rider',
       entityId: rider._id,
       entryType: 'RIDER_EARNING_PAID',

@@ -47,7 +47,14 @@ router.post('/', requireAuth, requireRole('super_admin'), async (req, res, next)
 router.patch('/:id', requireAuth, requireRole('super_admin'), async (req, res, next) => {
   try {
     const data = citySchema.partial().parse(req.body);
-    const city = await City.findByIdAndUpdate(req.params.id, data, { new: true });
+    const update: Record<string, unknown> = { ...data };
+    if (data.name) {
+      const nextSlug = slugify(data.name);
+      const conflict = await City.findOne({ slug: nextSlug, _id: { $ne: req.params.id } });
+      if (conflict) throw new AppError('Another city with this name already exists', 409);
+      update.slug = nextSlug;
+    }
+    const city = await City.findByIdAndUpdate(req.params.id, update, { new: true });
     if (!city) throw new AppError('City not found', 404);
     res.json({ city });
   } catch (err) {

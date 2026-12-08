@@ -1,9 +1,230 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
 @theme {
+  --font-sans: "Bookman Old Style", "URW Bookman", "Book Antiqua", Georgia, serif;
+  --font-display: "Bookman Old Style", "URW Bookman", "Book Antiqua", Georgia, serif;
   --color-navy: #0F2C4C;
-  --color-saffron: #FF6B00;
+  --color-saffron: #FF5A00;
+  --color-saffron-deep: #E04A00;
   --color-forest: #1B7A43;
+  --color-gold: #D4AF37;
+  --color-gold-bright: #F5C451;
+}
+
+:root {
+  color-scheme: light;
+  --ty-bg-canvas: linear-gradient(145deg, #FFF5EC 0%, #FFE7D1 48%, #FFF1E3 100%);
+  --ty-bg-surface: #FFFFFF;
+  --ty-bg-surface-soft: #FFF8F2;
+  --ty-border: rgba(255, 90, 0, 0.18);
+  --ty-border-strong: rgba(255, 90, 0, 0.34);
+  --ty-shadow-card: 0 6px 24px -4px rgba(255, 90, 0, 0.11), 0 2px 8px -2px rgba(15, 44, 76, 0.06);
+  --ty-shadow-hover: 0 14px 34px -6px rgba(255, 90, 0, 0.19), 0 4px 12px -2px rgba(15, 44, 76, 0.08);
+  --ty-shadow-accent: 0 8px 20px -4px rgba(255, 90, 0, 0.35);
+}
+
+.dark {
+  color-scheme: dark;
+  --ty-bg-canvas: radial-gradient(circle at 12% 0%, rgba(212, 175, 55, 0.10), transparent 42%),
+    radial-gradient(circle at 88% 100%, rgba(245, 196, 81, 0.07), transparent 40%),
+    linear-gradient(160deg, #060608 0%, #0B0B0F 55%, #070709 100%);
+  --ty-bg-surface: #121216;
+  --ty-bg-surface-soft: #19191F;
+  --ty-border: rgba(212, 175, 55, 0.22);
+  --ty-border-strong: rgba(245, 196, 81, 0.45);
+  --ty-shadow-card: 0 10px 30px -6px rgba(0, 0, 0, 0.80), 0 0 0 1px rgba(212, 175, 55, 0.14);
+  --ty-shadow-hover: 0 18px 40px -8px rgba(0, 0, 0, 0.92), 0 0 24px rgba(212, 175, 55, 0.16), 0 0 0 1px rgba(245, 196, 81, 0.34);
+  --ty-shadow-accent: 0 8px 24px -4px rgba(212, 175, 55, 0.32);
+}
+
+body {
+  font-family: "Bookman Old Style", "URW Bookman", "Book Antiqua", Georgia, serif;
+  background: var(--ty-bg-canvas);
+  background-attachment: fixed;
+  transition: background 0.35s ease, color 0.25s ease;
+}
+
+button, input, select, textarea {
+  font-family: inherit;
+}
+
+h1, h2, h3, h4, .font-display {
+  font-family: "Bookman Old Style", "URW Bookman", "Book Antiqua", Georgia, serif;
+  letter-spacing: -0.01em;
+}
+
+.ty-canvas {
+  background: var(--ty-bg-canvas);
+}
+
+/* Elevated Card System */
+.ty-card {
+  background-color: var(--ty-bg-surface);
+  border: 1px solid var(--ty-border);
+  box-shadow: var(--ty-shadow-card);
+  transition:
+    transform 0.28s cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 0.28s cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 0.25s ease,
+    background-color 0.25s ease;
+}
+
+.ty-card-interactive:hover {
+  transform: translateY(-3px);
+  border-color: var(--ty-border-strong);
+  box-shadow: var(--ty-shadow-hover);
+}
+
+.ty-surface-soft {
+  background-color: var(--ty-bg-surface-soft);
+  border: 1px solid var(--ty-border);
+}
+
+/* Unified Inputs */
+.ty-input {
+  background-color: #FFFFFF;
+  border: 1px solid rgba(255, 90, 0, 0.24);
+  color: #0F2C4C;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease, background-color 0.2s ease;
+}
+
+.ty-input::placeholder {
+  color: #9A7B65;
+  opacity: 1;
+}
+
+.ty-input:focus {
+  outline: none;
+  border-color: #FF5A00;
+  box-shadow: 0 0 0 3px rgba(255, 90, 0, 0.16);
+}
+
+.dark .ty-input {
+  background-color: #0A0A0E;
+  border-color: rgba(212, 175, 55, 0.28);
+  color: #F8FAFC;
+}
+
+.dark .ty-input::placeholder {
+  color: #8A8168;
+}
+
+.dark .ty-input:focus {
+  border-color: #F5C451;
+  box-shadow: 0 0 0 3px rgba(212, 175, 55, 0.20);
+}
+
+.dark select.ty-input option {
+  background-color: #121216;
+  color: #F8FAFC;
+}
+
+/* Primary Action Buttons */
+.ty-btn-accent {
+  background: linear-gradient(135deg, #FF6A1A 0%, #FF5A00 100%);
+  color: #FFFFFF;
+  box-shadow: var(--ty-shadow-accent);
+  transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.2s ease, filter 0.2s ease;
+}
+
+.ty-btn-accent:hover:not(:disabled) {
+  transform: translateY(-1px);
+  filter: brightness(1.05);
+  box-shadow: 0 12px 24px -4px rgba(255, 90, 0, 0.42);
+}
+
+.ty-btn-accent:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.dark .ty-btn-accent {
+  background: linear-gradient(135deg, #F5C451 0%, #D4AF37 100%);
+  color: #09090B;
+  box-shadow: 0 8px 22px -4px rgba(212, 175, 55, 0.35);
+}
+
+.dark .ty-btn-accent:hover:not(:disabled) {
+  box-shadow: 0 12px 28px -4px rgba(245, 196, 81, 0.48);
+}
+
+/* Animations */
+@keyframes tyFadeSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes tyFloatSoft {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-2px);
+  }
+}
+
+@keyframes tyShimmerBar {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+@keyframes tySlideInRight {
+  from {
+    opacity: 0;
+    transform: translateX(100%);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes tyBackdropFade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.animate-ty-enter {
+  animation: tyFadeSlideUp 0.42s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-ty-drawer-right {
+  animation: tySlideInRight 0.34s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-ty-backdrop {
+  animation: tyBackdropFade 0.25s ease-out both;
+}
+
+.animate-ty-delay-1 { animation-delay: 50ms; }
+.animate-ty-delay-2 { animation-delay: 100ms; }
+.animate-ty-delay-3 { animation-delay: 150ms; }
+.animate-ty-delay-4 { animation-delay: 200ms; }
+
+.ty-skeleton {
+  background: linear-gradient(90deg, rgba(255, 90, 0, 0.08) 25%, rgba(255, 90, 0, 0.16) 50%, rgba(255, 90, 0, 0.08) 75%);
+  background-size: 200% 100%;
+  animation: tyShimmerBar 1.5s infinite linear;
+}
+
+.dark .ty-skeleton {
+  background: linear-gradient(90deg, rgba(212, 175, 55, 0.07) 25%, rgba(212, 175, 55, 0.16) 50%, rgba(212, 175, 55, 0.07) 75%);
+  background-size: 200% 100%;
 }
 
 .leaflet-container {

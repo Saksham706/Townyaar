@@ -1,11 +1,20 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { Store } from '../models/Store';
+import { buildDefaultWeeklySchedule, Store, WEEK_DAYS } from '../models/Store';
 import { AuthRequest, requireAuth, requireRole } from '../middleware/auth';
 import { haversineDistanceKm, slugify } from '../utils/geo';
 import { AppError } from '../middleware/errorHandler';
 
 const router = Router();
+
+const timeRegex = /^([01]\d|2[0-3]):([0-5]\d)$/;
+
+const dayScheduleSchema = z.object({
+  day: z.enum(WEEK_DAYS as [string, ...string[]] as ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']),
+  isOpen: z.boolean().default(true),
+  openTime: z.string().regex(timeRegex, 'Use HH:MM 24h format').default('09:00'),
+  closeTime: z.string().regex(timeRegex, 'Use HH:MM 24h format').default('21:00'),
+});
 
 const createStoreSchema = z.object({
   cityId: z.string(),
@@ -19,6 +28,9 @@ const createStoreSchema = z.object({
   lng: z.number(),
   deliveryRadiusKm: z.number().min(1).max(30).default(6),
   avgPrepMinutes: z.number().min(5).max(120).default(15),
+  openingTime: z.string().regex(timeRegex, 'Use HH:MM 24h format').default('09:00'),
+  closingTime: z.string().regex(timeRegex, 'Use HH:MM 24h format').default('21:00'),
+  weeklySchedule: z.array(dayScheduleSchema).length(7).optional(),
   commissionPercent: z.number().min(0).max(50).optional(),
   fssaiNumber: z.string().default(''),
   ownerId: z.string().optional(),
@@ -120,6 +132,12 @@ router.post('/', requireAuth, requireRole('store_owner', 'city_manager', 'super_
       location: { type: 'Point', coordinates: [data.lng, data.lat] },
       deliveryRadiusKm: data.deliveryRadiusKm,
       avgPrepMinutes: data.avgPrepMinutes,
+      openingTime: data.openingTime,
+      closingTime: data.closingTime,
+      weeklySchedule:
+        data.weeklySchedule && data.weeklySchedule.length === 7
+          ? data.weeklySchedule
+          : buildDefaultWeeklySchedule(data.openingTime, data.closingTime),
       commissionPercent: data.commissionPercent ?? 10,
       fssaiNumber: data.fssaiNumber,
       isApproved: req.user!.role === 'super_admin' || req.user!.role === 'city_manager',
@@ -161,6 +179,9 @@ router.patch('/:id', requireAuth, requireRole('store_owner', 'city_manager', 'su
         imageUrl: z.string().optional(),
         deliveryRadiusKm: z.number().min(1).max(30).optional(),
         avgPrepMinutes: z.number().min(5).max(120).optional(),
+        openingTime: z.string().regex(timeRegex, 'Use HH:MM 24h format').optional(),
+        closingTime: z.string().regex(timeRegex, 'Use HH:MM 24h format').optional(),
+        weeklySchedule: z.array(dayScheduleSchema).length(7).optional(),
         isOpen: z.boolean().optional(),
         isApproved: z.boolean().optional(),
         isFeatured: z.boolean().optional(),

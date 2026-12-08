@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { LogOut, Menu, X, LucideIcon } from 'lucide-react';
-import { getRoleLoginPath, useApp } from '../context/AppContext';
+import { Menu, X, LucideIcon, Sparkles } from 'lucide-react';
+import { BrandLogo } from './BrandLogo';
+import { ThemeToggle } from './ThemeToggle';
+import { ProfileMenu } from './ProfileMenu';
 
 export interface SidebarNavItem {
   id: string;
@@ -11,9 +12,9 @@ export interface SidebarNavItem {
 }
 
 interface Props {
-  roleBadge: string;
+  roleBadge?: string;
   title: string;
-  subtitle: string;
+  subtitle?: string;
   navItems: SidebarNavItem[];
   activeId: string;
   onSelect: (id: string) => void;
@@ -33,49 +34,32 @@ export function DashboardLayout({
   headerActions,
   children,
 }: Props) {
-  const { user, platformConfig, logout } = useApp();
-  const navigate = useNavigate();
   const [mobileOpen, setMobileOpen] = useState(false);
 
-  const handleLogout = () => {
-    const target = getRoleLoginPath(user?.role);
-    logout();
-    navigate(target);
-  };
-
   const sidebarContent = (
-    <div className="flex h-full flex-col bg-navy text-white">
-      <div className="flex items-center justify-between px-5 py-4 border-b border-white/10">
-        <div className="flex items-center gap-2.5">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-white p-1 shadow-xs shrink-0">
-            <img
-              src="/Logo_wihtout_Background.png"
-              alt="TownYaar"
-              className="h-full w-full object-contain"
-            />
-          </div>
-          <div>
-            <div className="text-sm font-extrabold leading-tight">
-              {platformConfig?.brandName || 'TownYaar'}
-            </div>
-            <div className="text-[10px] font-bold uppercase tracking-wider text-amber-300">
-              {roleBadge}
-            </div>
-          </div>
+    <div className="flex h-full flex-col ty-canvas border-r border-orange-200/80 dark:border-[#D4AF37]/25 shadow-[4px_0_24px_rgba(255,90,0,0.06)] dark:shadow-[4px_0_28px_rgba(0,0,0,0.85)] transition-colors duration-300">
+      {/* Sidebar Header — 44px compact height aligned identically with top navbar */}
+      <div className="h-[44px] shrink-0 flex items-center justify-between px-2.5 py-0.5 border-b border-orange-200/80 dark:border-[#D4AF37]/25 bg-[#FFF6EE]/90 dark:bg-[#0B0B0F]/92 backdrop-blur-md">
+        <div className="flex-1 h-full min-w-0 flex items-center justify-center">
+          <BrandLogo size="full" />
         </div>
         <button
           onClick={() => setMobileOpen(false)}
-          className="lg:hidden rounded-lg p-1 text-slate-300 hover:bg-white/10"
+          aria-label="Close sidebar"
+          className="lg:hidden rounded-lg p-1.5 ml-1 text-navy dark:text-[#F5C451] hover:bg-orange-100/70 dark:hover:bg-[#19191F] transition shrink-0"
         >
           <X className="w-5 h-5" />
         </button>
       </div>
 
       {sidebarExtra && (
-        <div className="px-4 py-3 border-b border-white/10">{sidebarExtra}</div>
+        <div className="px-4 py-3 border-b border-orange-200/60 dark:border-[#D4AF37]/15">
+          {sidebarExtra}
+        </div>
       )}
 
-      <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1">
+      {/* Navigation */}
+      <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1.5">
         {navItems.map((item) => {
           const Icon = item.icon;
           const active = activeId === item.id;
@@ -86,20 +70,26 @@ export function DashboardLayout({
                 onSelect(item.id);
                 setMobileOpen(false);
               }}
-              className={`w-full flex items-center justify-between gap-2 rounded-xl px-3.5 py-2.5 text-xs font-bold transition ${
+              className={`group w-full flex items-center justify-between gap-2 rounded-xl px-3.5 py-2.5 text-xs font-bold transition-all duration-200 cursor-pointer ${
                 active
-                  ? 'bg-saffron text-white shadow-sm'
-                  : 'text-slate-300 hover:bg-white/10 hover:text-white'
+                  ? 'ty-btn-accent translate-x-0.5'
+                  : 'text-navy/80 hover:bg-white/80 hover:text-[#FF5A00] hover:shadow-[0_4px_12px_rgba(255,90,0,0.08)] dark:text-zinc-300 dark:hover:bg-[#19191F] dark:hover:text-[#F5C451]'
               }`}
             >
-              <span className="flex items-center gap-2.5">
-                <Icon className="w-4 h-4 shrink-0" />
-                <span>{item.label}</span>
+              <span className="flex items-center gap-2.5 min-w-0">
+                <Icon
+                  className={`w-4 h-4 shrink-0 transition-transform duration-200 group-hover:scale-110 ${
+                    active ? '' : 'opacity-80'
+                  }`}
+                />
+                <span className="truncate">{item.label}</span>
               </span>
               {item.badge !== undefined && (
                 <span
-                  className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold ${
-                    active ? 'bg-white/20 text-white' : 'bg-white/10 text-slate-300'
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold tabular-nums ${
+                    active
+                      ? 'bg-white/25 text-white dark:bg-[#09090B]/20 dark:text-[#09090B]'
+                      : 'bg-white/80 text-[#FF5A00] border border-orange-200/70 dark:bg-[#D4AF37]/15 dark:text-[#D4AF37] dark:border-[#D4AF37]/30'
                   }`}
                 >
                   {item.badge}
@@ -109,36 +99,22 @@ export function DashboardLayout({
           );
         })}
       </nav>
-
-      <div className="border-t border-white/10 p-4 space-y-3">
-        <div className="text-xs">
-          <div className="font-bold text-white truncate">{user?.name}</div>
-          <div className="text-[11px] text-slate-400">+91 {user?.phone}</div>
-        </div>
-        <button
-          onClick={handleLogout}
-          className="w-full flex items-center justify-center gap-2 rounded-xl bg-white/10 py-2 text-xs font-bold text-rose-200 hover:bg-rose-600 hover:text-white transition"
-        >
-          <LogOut className="w-3.5 h-3.5" />
-          <span>Sign Out</span>
-        </button>
-      </div>
     </div>
   );
 
   return (
-    <div className="min-h-screen flex bg-slate-50">
+    <div className="min-h-screen flex ty-canvas transition-colors duration-300">
       {/* Desktop Sidebar */}
-      <aside className="hidden lg:block w-64 shrink-0 sticky top-0 h-screen">
+      <aside className="hidden lg:block w-68 shrink-0 sticky top-0 h-screen">
         {sidebarContent}
       </aside>
 
       {/* Mobile Sidebar Drawer */}
       {mobileOpen && (
-        <div className="fixed inset-0 z-50 flex lg:hidden">
-          <div className="w-64 h-full">{sidebarContent}</div>
+        <div className="fixed inset-0 z-50 flex lg:hidden animate-ty-enter">
+          <div className="w-68 h-full">{sidebarContent}</div>
           <div
-            className="flex-1 bg-slate-900/50 backdrop-blur-xs"
+            className="flex-1 bg-slate-950/60 backdrop-blur-xs"
             onClick={() => setMobileOpen(false)}
           />
         </div>
@@ -146,25 +122,40 @@ export function DashboardLayout({
 
       {/* Main Content */}
       <div className="flex-1 min-w-0 flex flex-col">
-        <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur px-4 sm:px-6 py-3.5 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
+        <header className="sticky top-0 z-30 min-h-[44px] lg:h-[44px] border-b border-orange-200/80 dark:border-[#D4AF37]/25 bg-[#FFF6EE]/90 dark:bg-[#0B0B0F]/92 backdrop-blur-md shadow-[0_2px_12px_rgba(255,90,0,0.06)] dark:shadow-[0_4px_16px_rgba(0,0,0,0.65)] px-4 sm:px-6 py-1 flex flex-wrap items-center justify-between gap-2 transition-colors duration-300">
+          <div className="flex items-center gap-2.5">
             <button
               onClick={() => setMobileOpen(true)}
-              className="lg:hidden rounded-xl border border-slate-200 p-2 text-navy hover:bg-slate-100"
+              aria-label="Open menu"
+              className="lg:hidden rounded-lg border border-orange-200 dark:border-[#D4AF37]/30 bg-white/80 dark:bg-[#141418] p-1 text-navy dark:text-[#F5C451] hover:bg-orange-50 dark:hover:bg-[#19191F] transition"
             >
-              <Menu className="w-5 h-5" />
+              <Menu className="w-4 h-4" />
             </button>
-            <div>
-              <h1 className="text-lg sm:text-xl font-extrabold text-navy leading-tight">
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="font-display text-sm sm:text-base font-extrabold text-navy dark:text-[#F5C451] tracking-tight leading-none">
                 {title}
               </h1>
-              <p className="text-xs text-slate-500">{subtitle}</p>
+              {roleBadge && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-white/90 dark:bg-[#D4AF37]/15 border border-orange-200/80 dark:border-[#D4AF37]/40 px-2 py-0.5 text-[9px] font-extrabold uppercase tracking-wider text-[#FF5A00] dark:text-[#F5C451] shadow-2xs">
+                  <Sparkles className="w-2.5 h-2.5" />
+                  <span>{roleBadge}</span>
+                </span>
+              )}
+              {subtitle && (
+                <p className="hidden xl:block text-[11px] text-slate-600 dark:text-zinc-400 leading-none">
+                  {subtitle}
+                </p>
+              )}
             </div>
           </div>
-          {headerActions && <div className="flex items-center gap-2">{headerActions}</div>}
+          <div className="flex flex-wrap items-center gap-2">
+            {headerActions}
+            <ThemeToggle />
+            <ProfileMenu />
+          </div>
         </header>
 
-        <main className="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto">{children}</main>
+        <main className="flex-1 p-4 sm:p-6 lg:p-7 max-w-7xl w-full mx-auto">{children}</main>
       </div>
     </div>
   );

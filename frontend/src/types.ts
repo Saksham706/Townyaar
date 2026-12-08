@@ -79,6 +79,15 @@ export interface MasterProduct {
   isActive: boolean;
 }
 
+export type WeekDay = 'Mon' | 'Tue' | 'Wed' | 'Thu' | 'Fri' | 'Sat' | 'Sun';
+
+export interface StoreDaySchedule {
+  day: WeekDay;
+  isOpen: boolean;
+  openTime: string;
+  closeTime: string;
+}
+
 export interface Store {
   _id: string;
   ownerId: User | string;
@@ -93,6 +102,9 @@ export interface Store {
   location: { type: 'Point'; coordinates: [number, number] };
   deliveryRadiusKm: number;
   avgPrepMinutes: number;
+  openingTime?: string;
+  closingTime?: string;
+  weeklySchedule?: StoreDaySchedule[];
   commissionPercent: number;
   fssaiNumber?: string;
   isOpen: boolean;

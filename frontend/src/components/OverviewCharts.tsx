@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { formatINR } from '../api/client';
+import { useApp } from '../context/AppContext';
 
 export interface TimeSeriesPoint {
   label: string;
@@ -17,6 +18,9 @@ interface Props {
 }
 
 export function OrdersPaymentsChart({ data, currency = '₹' }: Props) {
+  const { theme } = useApp();
+  const isDark = theme === 'dark';
+
   const [metricView, setMetricView] = useState<'payments_orders' | 'payment_split'>('payments_orders');
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
@@ -35,7 +39,6 @@ export function OrdersPaymentsChart({ data, currency = '₹' }: Props) {
   const stepX = data.length > 0 ? plotW / data.length : plotW;
   const barW = Math.max(8, Math.min(28, stepX * 0.55));
 
-  // Build order trend polyline points
   const orderLinePoints = data
     .map((d, i) => {
       const cx = padLeft + i * stepX + stepX / 2;
@@ -46,26 +49,35 @@ export function OrdersPaymentsChart({ data, currency = '₹' }: Props) {
 
   const labelStep = data.length > 14 ? Math.ceil(data.length / 8) : 1;
 
+  // Theme-adaptive chart palette
+  const gridStroke = isDark ? 'rgba(212, 175, 55, 0.16)' : '#FFE0C7';
+  const hoverBg = isDark ? 'rgba(212, 175, 55, 0.08)' : '#FFF0E2';
+  const primaryBar = isDark ? '#D4AF37' : '#0F2C4C';
+  const primaryBarHover = isDark ? '#F5C451' : '#FF5A00';
+  const lineStroke = isDark ? '#F5C451' : '#FF5A00';
+  const codBar = isDark ? '#F5C451' : '#FF5A00';
+  const onlineBar = isDark ? '#10B981' : '#0C831F';
+
   return (
-    <div className="rounded-2xl bg-white p-5 border border-slate-200 shadow-xs space-y-4">
+    <div className="ty-card rounded-2xl p-5 space-y-4 animate-ty-enter">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h3 className="font-extrabold text-navy text-sm sm:text-base">
+          <h3 className="font-extrabold text-navy dark:text-[#F5C451] text-sm sm:text-base">
             Orders &amp; Total Payment Trend
           </h3>
-          <p className="text-xs text-slate-500">
+          <p className="text-xs text-slate-500 dark:text-zinc-400">
             Hover any bar to inspect exact orders, delivered count, and payment breakdown
           </p>
         </div>
 
-        <div className="flex items-center gap-1 rounded-xl bg-slate-100 p-1">
+        <div className="flex items-center gap-1 rounded-xl bg-[#FFF3E7] dark:bg-[#0A0A0E] border border-orange-200/70 dark:border-[#D4AF37]/25 p-1">
           <button
             type="button"
             onClick={() => setMetricView('payments_orders')}
-            className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+            className={`rounded-lg px-3 py-1.5 text-xs font-bold transition-all cursor-pointer ${
               metricView === 'payments_orders'
-                ? 'bg-white text-navy shadow-xs'
-                : 'text-slate-600'
+                ? 'bg-white dark:bg-gradient-to-r dark:from-[#F5C451] dark:to-[#D4AF37] text-[#FF5A00] dark:text-[#09090B] shadow-xs'
+                : 'text-slate-600 dark:text-zinc-400 hover:text-navy dark:hover:text-[#F5C451]'
             }`}
           >
             Payment &amp; Orders
@@ -73,10 +85,10 @@ export function OrdersPaymentsChart({ data, currency = '₹' }: Props) {
           <button
             type="button"
             onClick={() => setMetricView('payment_split')}
-            className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+            className={`rounded-lg px-3 py-1.5 text-xs font-bold transition-all cursor-pointer ${
               metricView === 'payment_split'
-                ? 'bg-white text-navy shadow-xs'
-                : 'text-slate-600'
+                ? 'bg-white dark:bg-gradient-to-r dark:from-[#F5C451] dark:to-[#D4AF37] text-[#FF5A00] dark:text-[#09090B] shadow-xs'
+                : 'text-slate-600 dark:text-zinc-400 hover:text-navy dark:hover:text-[#F5C451]'
             }`}
           >
             COD vs Online/UPI
@@ -86,33 +98,43 @@ export function OrdersPaymentsChart({ data, currency = '₹' }: Props) {
 
       {/* Interactive Inspector Strip */}
       {activePoint && (
-        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 rounded-xl bg-slate-50 border border-slate-200 px-3.5 py-2.5 text-xs">
+        <div className="ty-surface-soft grid grid-cols-2 sm:grid-cols-5 gap-2 rounded-xl px-3.5 py-2.5 text-xs">
           <div>
-            <div className="text-[10px] font-bold uppercase text-slate-400">Bucket</div>
-            <div className="font-extrabold text-navy">{activePoint.label}</div>
+            <div className="text-[10px] font-bold uppercase text-slate-400 dark:text-zinc-500">
+              Bucket
+            </div>
+            <div className="font-extrabold text-navy dark:text-amber-50">{activePoint.label}</div>
           </div>
           <div>
-            <div className="text-[10px] font-bold uppercase text-slate-400">Total Payment</div>
-            <div className="font-extrabold text-[#0C831F]">
+            <div className="text-[10px] font-bold uppercase text-slate-400 dark:text-zinc-500">
+              Total Payment
+            </div>
+            <div className="font-extrabold text-[#0C831F] dark:text-emerald-400 tabular-nums">
               {formatINR(activePoint.paymentPaise, currency)}
             </div>
           </div>
           <div>
-            <div className="text-[10px] font-bold uppercase text-slate-400">Orders / Delivered</div>
-            <div className="font-extrabold text-navy">
+            <div className="text-[10px] font-bold uppercase text-slate-400 dark:text-zinc-500">
+              Orders / Delivered
+            </div>
+            <div className="font-extrabold text-navy dark:text-amber-50 tabular-nums">
               {activePoint.orders} / {activePoint.delivered}
             </div>
           </div>
           <div>
-            <div className="text-[10px] font-bold uppercase text-slate-400">COD vs Online</div>
-            <div className="font-bold text-slate-700">
+            <div className="text-[10px] font-bold uppercase text-slate-400 dark:text-zinc-500">
+              COD vs Online
+            </div>
+            <div className="font-bold text-slate-700 dark:text-zinc-300 tabular-nums">
               {formatINR(activePoint.codPaise, currency)} /{' '}
               {formatINR(activePoint.onlineOrUpiPaise, currency)}
             </div>
           </div>
           <div>
-            <div className="text-[10px] font-bold uppercase text-slate-400">Platform Revenue</div>
-            <div className="font-extrabold text-saffron">
+            <div className="text-[10px] font-bold uppercase text-slate-400 dark:text-zinc-500">
+              Platform Revenue
+            </div>
+            <div className="font-extrabold text-[#FF5A00] dark:text-[#F5C451] tabular-nums">
               {formatINR(activePoint.revenuePaise, currency)}
             </div>
           </div>
@@ -122,7 +144,6 @@ export function OrdersPaymentsChart({ data, currency = '₹' }: Props) {
       {/* Responsive SVG Chart */}
       <div className="w-full overflow-x-auto">
         <svg viewBox={`0 0 ${width} ${height}`} className="w-full min-w-[520px] h-60 select-none">
-          {/* Y-axis horizontal gridlines */}
           {[0, 0.25, 0.5, 0.75, 1].map((tick) => {
             const y = padTop + plotH * (1 - tick);
             const val = Math.round(maxPayment * tick);
@@ -133,14 +154,14 @@ export function OrdersPaymentsChart({ data, currency = '₹' }: Props) {
                   y1={y}
                   x2={width - padRight}
                   y2={y}
-                  stroke="#E2E8F0"
+                  stroke={gridStroke}
                   strokeDasharray="3 3"
                 />
                 <text
                   x={padLeft - 8}
                   y={y + 4}
                   textAnchor="end"
-                  className="fill-slate-400 text-[10px] font-semibold"
+                  className="fill-slate-500 dark:fill-zinc-400 text-[10px] font-semibold"
                 >
                   {formatINR(val, currency)}
                 </text>
@@ -148,7 +169,6 @@ export function OrdersPaymentsChart({ data, currency = '₹' }: Props) {
             );
           })}
 
-          {/* Bars */}
           {data.map((d, i) => {
             const cx = padLeft + i * stepX + stepX / 2;
             const x = cx - barW / 2;
@@ -164,14 +184,13 @@ export function OrdersPaymentsChart({ data, currency = '₹' }: Props) {
                 onMouseEnter={() => setHoverIdx(i)}
                 onMouseLeave={() => setHoverIdx(null)}
               >
-                {/* Invisible wider hit zone */}
                 <rect
                   x={padLeft + i * stepX}
                   y={padTop}
                   width={stepX}
                   height={plotH}
-                  fill={isHovered ? '#F1F5F9' : 'transparent'}
-                  rx={4}
+                  fill={isHovered ? hoverBg : 'transparent'}
+                  rx={6}
                 />
 
                 {metricView === 'payments_orders' ? (
@@ -180,8 +199,9 @@ export function OrdersPaymentsChart({ data, currency = '₹' }: Props) {
                     y={padTop + plotH - totalH}
                     width={barW}
                     height={Math.max(totalH > 0 ? 3 : 0, totalH)}
-                    rx={4}
-                    fill={isHovered ? '#0C831F' : '#0F2C4C'}
+                    rx={5}
+                    fill={isHovered ? primaryBarHover : primaryBar}
+                    style={{ transition: 'all 0.25s ease' }}
                   />
                 ) : (
                   <>
@@ -190,16 +210,16 @@ export function OrdersPaymentsChart({ data, currency = '₹' }: Props) {
                       y={padTop + plotH - codH}
                       width={barW}
                       height={Math.max(codH > 0 ? 2 : 0, codH)}
-                      rx={3}
-                      fill="#FF6B00"
+                      rx={4}
+                      fill={codBar}
                     />
                     <rect
                       x={x}
                       y={padTop + plotH - codH - onlineH}
                       width={barW}
                       height={Math.max(onlineH > 0 ? 2 : 0, onlineH)}
-                      rx={3}
-                      fill="#0C831F"
+                      rx={4}
+                      fill={onlineBar}
                     />
                   </>
                 )}
@@ -209,7 +229,7 @@ export function OrdersPaymentsChart({ data, currency = '₹' }: Props) {
                     x={cx}
                     y={height - 12}
                     textAnchor="middle"
-                    className="fill-slate-500 text-[10px] font-semibold"
+                    className="fill-slate-500 dark:fill-zinc-400 text-[10px] font-semibold"
                   >
                     {d.label}
                   </text>
@@ -218,12 +238,11 @@ export function OrdersPaymentsChart({ data, currency = '₹' }: Props) {
             );
           })}
 
-          {/* Orders overlay line in Payment & Orders view */}
           {metricView === 'payments_orders' && data.length > 1 && (
             <>
               <polyline
                 fill="none"
-                stroke="#FF6B00"
+                stroke={lineStroke}
                 strokeWidth="2.5"
                 strokeLinecap="round"
                 strokeLinejoin="round"
@@ -237,9 +256,9 @@ export function OrdersPaymentsChart({ data, currency = '₹' }: Props) {
                     key={`pt-${i}`}
                     cx={cx}
                     cy={cy}
-                    r={hoverIdx === i ? 5 : 3}
-                    fill="#FF6B00"
-                    stroke="#ffffff"
+                    r={hoverIdx === i ? 5.5 : 3.2}
+                    fill={lineStroke}
+                    stroke={isDark ? '#0B0B0F' : '#FFFFFF'}
                     strokeWidth="1.5"
                   />
                 );
@@ -250,23 +269,23 @@ export function OrdersPaymentsChart({ data, currency = '₹' }: Props) {
       </div>
 
       {/* Legend */}
-      <div className="flex flex-wrap items-center gap-4 text-xs text-slate-600 pt-1 border-t border-slate-100">
+      <div className="flex flex-wrap items-center gap-4 text-xs text-slate-600 dark:text-zinc-300 pt-2 border-t border-orange-100 dark:border-[#D4AF37]/15">
         {metricView === 'payments_orders' ? (
           <>
             <span className="flex items-center gap-1.5 font-semibold">
-              <span className="h-2.5 w-2.5 rounded-xs bg-navy inline-block" /> Total Payment (₹)
+              <span className="h-2.5 w-2.5 rounded-xs bg-navy dark:bg-[#D4AF37] inline-block" /> Total Payment ({currency})
             </span>
             <span className="flex items-center gap-1.5 font-semibold">
-              <span className="h-2.5 w-2.5 rounded-full bg-saffron inline-block" /> Order Volume Trend
+              <span className="h-2.5 w-2.5 rounded-full bg-[#FF5A00] dark:bg-[#F5C451] inline-block" /> Order Volume Trend
             </span>
           </>
         ) : (
           <>
             <span className="flex items-center gap-1.5 font-semibold">
-              <span className="h-2.5 w-2.5 rounded-xs bg-saffron inline-block" /> Cash on Delivery (COD)
+              <span className="h-2.5 w-2.5 rounded-xs bg-[#FF5A00] dark:bg-[#F5C451] inline-block" /> Cash on Delivery (COD)
             </span>
             <span className="flex items-center gap-1.5 font-semibold">
-              <span className="h-2.5 w-2.5 rounded-xs bg-[#0C831F] inline-block" /> Online / Doorstep UPI
+              <span className="h-2.5 w-2.5 rounded-xs bg-[#0C831F] dark:bg-emerald-400 inline-block" /> Online / Doorstep UPI
             </span>
           </>
         )}

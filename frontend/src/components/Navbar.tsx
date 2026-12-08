@@ -1,31 +1,47 @@
-import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import {
   MapPin,
-  LogOut,
-  User as UserIcon,
   Store,
   Bike,
   Building2,
   Shield,
   ShoppingBag,
 } from 'lucide-react';
-import { getRoleHomePath, getRoleLoginPath, useApp } from '../context/AppContext';
+import { getRoleHomePath, useApp } from '../context/AppContext';
+import { BrandLogo } from './BrandLogo';
+import { ThemeToggle } from './ThemeToggle';
+import { ProfileMenu } from './ProfileMenu';
 
 const ROLE_META = {
-  customer: { label: 'Customer', icon: ShoppingBag, color: 'bg-sky-100 text-sky-800' },
-  store_owner: { label: 'Store Owner', icon: Store, color: 'bg-orange-100 text-orange-800' },
+  customer: {
+    label: 'Customer',
+    icon: ShoppingBag,
+    color: 'bg-sky-100 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300 dark:border-sky-700/40',
+  },
+  store_owner: {
+    label: 'Store Owner',
+    icon: Store,
+    color: 'bg-orange-100 text-[#FF5A00] dark:bg-[#D4AF37]/15 dark:text-[#F5C451] dark:border-[#D4AF37]/35',
+  },
   delivery_partner: {
     label: 'Delivery Partner',
     icon: Bike,
-    color: 'bg-emerald-100 text-emerald-800',
+    color: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-700/40',
   },
-  city_manager: { label: 'Admin', icon: Building2, color: 'bg-purple-100 text-purple-800' },
-  super_admin: { label: 'Super Admin', icon: Shield, color: 'bg-rose-100 text-rose-800' },
+  city_manager: {
+    label: 'Admin',
+    icon: Building2,
+    color: 'bg-amber-100 text-amber-900 dark:bg-[#D4AF37]/20 dark:text-[#F5C451] dark:border-[#D4AF37]/40',
+  },
+  super_admin: {
+    label: 'Super Admin',
+    icon: Shield,
+    color: 'bg-orange-100 text-[#FF5A00] border-orange-200 dark:bg-[#D4AF37]/20 dark:text-[#F5C451] dark:border-[#D4AF37]/50',
+  },
 };
 
 export function Navbar() {
-  const { user, cities, selectedCity, setSelectedCityId, platformConfig, logout } = useApp();
-  const navigate = useNavigate();
+  const { user, cities, selectedCity, setSelectedCityId } = useApp();
   const location = useLocation();
 
   const homePath = user ? getRoleHomePath(user.role) : '/';
@@ -34,33 +50,20 @@ export function Navbar() {
   const isAuthPage = location.pathname.endsWith('/login');
 
   return (
-    <header className="sticky top-0 z-40 border-b border-slate-200 bg-white/95 backdrop-blur">
-      <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-2.5">
+    <header className="sticky top-0 z-40 min-h-[44px] flex items-center border-b border-orange-200/80 dark:border-[#D4AF37]/25 bg-[#FFF6EE]/90 dark:bg-[#0B0B0F]/92 backdrop-blur-md shadow-[0_2px_12px_rgba(255,90,0,0.08)] dark:shadow-[0_4px_16px_rgba(0,0,0,0.7)] transition-colors duration-300">
+      <div className="mx-auto w-full flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-1.5">
         <div className="flex items-center gap-3">
-          <Link to={homePath} className="flex items-center gap-2.5">
-            <img
-              src="/Logo_wihtout_Background.png"
-              alt="TownYaar"
-              className="h-10 w-10 object-contain shrink-0"
-            />
-            <div>
-              <div className="text-base font-extrabold tracking-tight leading-none">
-                <span className="text-navy">Town</span>
-                <span className="text-saffron">Yaar</span>
-              </div>
-              <div className="text-[10px] font-medium text-slate-500">
-                {platformConfig?.tagline || 'Your Town. Your People. Your App.'}
-              </div>
-            </div>
+          <Link to={homePath} className="flex items-center hover:opacity-95 transition">
+            <BrandLogo size="sm" />
           </Link>
 
           {!isAuthPage && (!user || user.role === 'customer') && cities.length > 0 && (
-            <div className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5">
-              <MapPin className="w-3.5 h-3.5 text-saffron" />
+            <div className="flex items-center gap-1.5 rounded-xl border border-orange-200 dark:border-[#D4AF37]/30 bg-[#FFF6EE] dark:bg-[#141418] px-2.5 py-1.5">
+              <MapPin className="w-3.5 h-3.5 text-[#FF5A00] dark:text-[#F5C451]" />
               <select
                 value={selectedCity?._id || ''}
                 onChange={(e) => setSelectedCityId(e.target.value)}
-                className="bg-transparent text-xs font-semibold text-navy outline-none cursor-pointer"
+                className="bg-transparent text-xs font-semibold text-navy dark:text-amber-50 outline-none cursor-pointer"
               >
                 {cities.map((c) => (
                   <option key={c._id} value={c._id}>
@@ -72,53 +75,39 @@ export function Navbar() {
           )}
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2.5">
+          <ThemeToggle compact />
+
           {user && roleInfo && RoleIcon ? (
             <>
               <Link
                 to={homePath}
-                className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold ${roleInfo.color}`}
+                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-bold ${roleInfo.color}`}
               >
                 <RoleIcon className="w-3.5 h-3.5" />
                 <span>{roleInfo.label}</span>
               </Link>
 
-              <div className="hidden sm:flex items-center gap-1.5 text-xs">
-                <UserIcon className="w-3.5 h-3.5 text-slate-400" />
-                <span className="font-semibold text-slate-800">{user.name}</span>
-                <span className="text-slate-400">({user.phone})</span>
-              </div>
-
-              <button
-                onClick={() => {
-                  const targetLogin = getRoleLoginPath(user.role);
-                  logout();
-                  navigate(targetLogin);
-                }}
-                className="flex items-center gap-1 rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-rose-50 hover:text-rose-600"
-              >
-                <LogOut className="w-3.5 h-3.5" />
-                <span>Logout</span>
-              </button>
+              <ProfileMenu />
             </>
           ) : (
             !isAuthPage && (
               <div className="flex items-center gap-2">
                 <Link
                   to="/delivery-partner/login"
-                  className="hidden sm:inline-block rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600 hover:text-navy"
+                  className="hidden sm:inline-block rounded-xl border border-orange-200 dark:border-[#D4AF37]/30 px-3 py-2 text-xs font-semibold text-slate-600 dark:text-zinc-300 hover:text-navy dark:hover:text-[#F5C451] transition"
                 >
                   Delivery Partner
                 </Link>
                 <Link
                   to="/store-owner/login"
-                  className="hidden sm:inline-block rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600 hover:text-navy"
+                  className="hidden sm:inline-block rounded-xl border border-orange-200 dark:border-[#D4AF37]/30 px-3 py-2 text-xs font-semibold text-slate-600 dark:text-zinc-300 hover:text-navy dark:hover:text-[#F5C451] transition"
                 >
                   Store Owner
                 </Link>
                 <Link
                   to="/login"
-                  className="rounded-xl bg-saffron px-4 py-2 text-xs font-bold text-white shadow-xs hover:opacity-95"
+                  className="ty-btn-accent rounded-xl px-4 py-2 text-xs font-bold"
                 >
                   Sign In / Sign Up
                 </Link>

@@ -1,20 +1,20 @@
 {
   "name": "TownYaar",
   "short_name": "TownYaar",
-  "description": "Your Town. Your People. Your App. Local commerce & delivery platform.",
+  "description": "Everything your town need. Local commerce & delivery platform.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#ffffff",
-  "theme_color": "#0F2C4C",
+  "background_color": "#FFF5EC",
+  "theme_color": "#FF5A00",
   "icons": [
     {
-      "src": "/Logo-Only.png",
-      "sizes": "512x512",
+      "src": "/Logo_wihtout_Background.png",
+      "sizes": "591x718",
       "type": "image/png"
     },
     {
-      "src": "/TownYaar.png",
-      "sizes": "1024x1024",
+      "src": "/TownYaar_Logo.png",
+      "sizes": "1012x340",
       "type": "image/png"
     }
   ]

@@ -1,5 +1,25 @@
 import { Schema, model, Document, Types } from 'mongoose';
 
+export type WeekDay = 'Mon' | 'Tue' | 'Wed' | 'Thu' | 'Fri' | 'Sat' | 'Sun';
+
+export interface IDaySchedule {
+  day: WeekDay;
+  isOpen: boolean;
+  openTime: string;
+  closeTime: string;
+}
+
+export const WEEK_DAYS: WeekDay[] = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+export function buildDefaultWeeklySchedule(openTime = '09:00', closeTime = '21:00'): IDaySchedule[] {
+  return WEEK_DAYS.map((day) => ({
+    day,
+    isOpen: true,
+    openTime,
+    closeTime,
+  }));
+}
+
 export interface IStore extends Document {
   ownerId: Types.ObjectId;
   cityId: Types.ObjectId;
@@ -16,6 +36,9 @@ export interface IStore extends Document {
   };
   deliveryRadiusKm: number;
   avgPrepMinutes: number;
+  openingTime: string;
+  closingTime: string;
+  weeklySchedule: IDaySchedule[];
   commissionPercent: number;
   fssaiNumber?: string;
   isOpen: boolean;
@@ -28,6 +51,16 @@ export interface IStore extends Document {
   createdAt: Date;
   updatedAt: Date;
 }
+
+const DayScheduleSchema = new Schema<IDaySchedule>(
+  {
+    day: { type: String, enum: WEEK_DAYS, required: true },
+    isOpen: { type: Boolean, default: true },
+    openTime: { type: String, default: '09:00' },
+    closeTime: { type: String, default: '21:00' },
+  },
+  { _id: false }
+);
 
 const StoreSchema = new Schema<IStore>(
   {
@@ -53,6 +86,12 @@ const StoreSchema = new Schema<IStore>(
     },
     deliveryRadiusKm: { type: Number, default: 6, min: 1, max: 30 },
     avgPrepMinutes: { type: Number, default: 15, min: 5, max: 120 },
+    openingTime: { type: String, default: '09:00' },
+    closingTime: { type: String, default: '21:00' },
+    weeklySchedule: {
+      type: [DayScheduleSchema],
+      default: () => buildDefaultWeeklySchedule('09:00', '21:00'),
+    },
     commissionPercent: { type: Number, default: 10, min: 0, max: 50 },
     fssaiNumber: { type: String, default: '' },
     isOpen: { type: Boolean, default: true },

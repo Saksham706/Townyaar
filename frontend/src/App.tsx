@@ -3,6 +3,7 @@ import { BrowserRouter, Link, Navigate, Route, Routes } from 'react-router-dom';
 import { ShieldAlert } from 'lucide-react';
 import { AppProvider, getRoleHomePath, useApp } from './context/AppContext';
 import { Navbar } from './components/Navbar';
+import { BrandLogo } from './components/BrandLogo';
 import {
   CustomerAuthPage,
   DeliveryPartnerAuthPage,
@@ -30,8 +31,9 @@ function ProtectedRoute({
 
   if (loadingAuth) {
     return (
-      <div className="flex items-center justify-center py-20 text-sm font-semibold text-slate-500">
-        Verifying session...
+      <div className="flex flex-col items-center justify-center gap-3 py-24 text-sm font-semibold text-slate-600 dark:text-[#F5C451]">
+        <BrandLogo size="md" />
+        <span>Verifying session...</span>
       </div>
     );
   }
@@ -42,17 +44,22 @@ function ProtectedRoute({
 
   if (!allowedRoles.includes(user.role)) {
     return (
-      <div className="mx-auto max-w-md px-4 py-16">
-        <div className="rounded-2xl bg-white p-8 text-center border border-slate-200 shadow-xs space-y-4">
+      <div className="mx-auto max-w-md px-4 py-16 animate-ty-enter">
+        <div className="ty-card rounded-3xl p-8 text-center space-y-4">
+          <div className="flex justify-center">
+            <BrandLogo size="md" />
+          </div>
           <ShieldAlert className="w-12 h-12 text-rose-500 mx-auto" />
-          <h2 className="text-xl font-extrabold text-navy">403 — Access Restricted</h2>
-          <p className="text-xs text-slate-600">
+          <h2 className="text-xl font-extrabold text-navy dark:text-[#F5C451]">
+            403 — Access Restricted
+          </h2>
+          <p className="text-xs text-slate-600 dark:text-zinc-300">
             Your account role (<strong>{user.role.replace('_', ' ')}</strong>) does not have
             permission to open this portal.
           </p>
           <Link
             to={getRoleHomePath(user.role)}
-            className="inline-block rounded-xl bg-navy px-5 py-2.5 text-xs font-bold text-white"
+            className="ty-btn-accent inline-block rounded-xl px-5 py-2.5 text-xs font-bold"
           >
             Go to Your Portal
           </Link>
@@ -76,7 +83,7 @@ function AppShell() {
   const { toast } = useApp();
 
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50">
+    <div className="min-h-screen flex flex-col ty-canvas transition-colors duration-300">
       <main className="flex-1">
         <Routes>
           {/* Customer Portal & Sign Up / Sign In */}
@@ -176,7 +183,7 @@ function AppShell() {
       </main>
 
       {toast && (
-        <div className="fixed bottom-5 right-5 z-50 rounded-xl bg-navy px-4 py-2.5 text-xs font-bold text-white shadow-xl border border-slate-700">
+        <div className="fixed bottom-5 right-5 z-50 rounded-xl bg-navy dark:bg-[#141418] px-4 py-2.5 text-xs font-bold text-white dark:text-[#F5C451] shadow-xl border border-orange-400/40 dark:border-[#D4AF37]/45 animate-ty-enter">
           {toast}
         </div>
       )}
