@@ -158,6 +158,7 @@ export function CustomerPanel() {
   const [activeProduct, setActiveProduct] = useState<StoreProduct | null>(null);
   const [selectedVariantMap, setSelectedVariantMap] = useState<Record<string, string>>({});
   const [cardImgMap, setCardImgMap] = useState<Record<string, number>>({});
+<<<<<<< HEAD
   const [wishlist, setWishlist] = useState<Record<string, boolean>>(() => {
     try {
       const raw = localStorage.getItem('ty_wishlist');
@@ -172,6 +173,8 @@ export function CustomerPanel() {
       localStorage.setItem('ty_wishlist', JSON.stringify(wishlist));
     }
   }, [wishlist, user]);
+=======
+>>>>>>> 5490cdad402c6a458b660446591a71b5537b2823
 
   const applyWishlistPayload = useCallback(
     (payload: { wishlistIds: string[]; products: StoreProduct[] }) => {
@@ -904,7 +907,10 @@ export function CustomerPanel() {
     );
     const activeImgIdx = Math.min(cardImgMap[prod._id] ?? 0, Math.max(0, gallery.length - 1));
     const activeImg = gallery[activeImgIdx] || '';
+<<<<<<< HEAD
     const isLiked = Boolean(wishlist[prod._id]);
+=======
+>>>>>>> 5490cdad402c6a458b660446591a71b5537b2823
 
     return (
       <div
@@ -915,6 +921,7 @@ export function CustomerPanel() {
         }`}
       >
         <div>
+<<<<<<< HEAD
           {/* Image Stage */}
           <div className="relative h-36 sm:h-48 w-full bg-slate-50 dark:bg-[#0D0D12] flex items-center justify-center overflow-hidden p-3 sm:p-4">
             {activeImg ? (
@@ -923,6 +930,11 @@ export function CustomerPanel() {
                 alt={prod.name}
                 className="h-full w-full object-contain transition-transform duration-300 group-hover:scale-105"
               />
+=======
+          <div className="relative mb-2.5 flex h-28 items-center justify-center rounded-xl bg-slate-50 overflow-hidden">
+            {activeImg ? (
+              <img src={activeImg} alt={prod.name} className="h-full w-full object-contain p-2" />
+>>>>>>> 5490cdad402c6a458b660446591a71b5537b2823
             ) : (
               <span className="text-4xl">🛍️</span>
             )}
@@ -974,11 +986,35 @@ export function CustomerPanel() {
                 ))}
               </div>
             )}
+<<<<<<< HEAD
 
             {/* Delivery ETA Pill */}
             <span className="absolute bottom-2 left-2.5 inline-flex items-center gap-0.5 rounded-full bg-white/95 dark:bg-zinc-900/95 px-2 py-0.5 text-[10px] font-extrabold text-navy dark:text-amber-100 shadow-xs">
               <Zap className="w-2.5 h-2.5 text-[#FF5A00] dark:text-[#F5C451] fill-current" />
               {storeObj.avgPrepMinutes || 15}m
+=======
+            {gallery.length > 1 && (
+              <div className="absolute bottom-1.5 right-1.5 flex items-center gap-1 rounded-full bg-white/95 px-1.5 py-1 shadow-xs">
+                {gallery.map((_, idx) => (
+                  <button
+                    key={`${prod._id}-dot-${idx}`}
+                    type="button"
+                    aria-label={`Photo ${idx + 1}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setCardImgMap((m) => ({ ...m, [prod._id]: idx }));
+                    }}
+                    className={`h-1.5 rounded-full transition-all cursor-pointer ${
+                      idx === activeImgIdx ? 'w-3.5 bg-[#FF5A00]' : 'w-1.5 bg-slate-300 hover:bg-slate-400'
+                    }`}
+                  />
+                ))}
+              </div>
+            )}
+            <span className="absolute bottom-1.5 left-1.5 inline-flex items-center gap-0.5 rounded-md bg-white/95 px-1.5 py-0.5 text-[10px] font-extrabold text-navy shadow-xs">
+              <Zap className="w-2.5 h-2.5 text-saffron fill-saffron" />
+              {storeObj.avgPrepMinutes || 15} MINS
+>>>>>>> 5490cdad402c6a458b660446591a71b5537b2823
             </span>
           </div>
 

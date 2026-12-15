@@ -10,8 +10,6 @@ frontend/dist/
 *.tsbuildinfo
 
 # Environment variables & secrets
-.env
-.env.*
 !.env.example
 backend/.env
 backend/.env.*
@@ -24,3 +22,4 @@ frontend/.env.*
 npm-debug.log*
 .DS_Store
 Thumbs.db
+config.bat
