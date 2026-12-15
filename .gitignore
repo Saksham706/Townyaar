@@ -10,7 +10,8 @@ frontend/dist/
 *.tsbuildinfo
 
 # Environment variables & secrets
-!.env.example
+!.env
+.env
 backend/.env
 backend/.env.*
 !backend/.env.example
