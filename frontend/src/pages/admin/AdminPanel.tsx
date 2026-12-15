@@ -26,8 +26,15 @@ import {
   Pencil,
   Bike,
   Star,
+  Navigation,
 } from 'lucide-react';
 import { apiFetch, formatINR, uploadImageFile } from '../../api/client';
+import {
+  detectLocationByIP,
+  forwardGeocodeQuery,
+  lookupIndianPincode,
+  reverseGeocodeCoords,
+} from '../../utils/locationApi';
 import { useApp } from '../../context/AppContext';
 import {
   Category,
@@ -41,6 +48,7 @@ import {
 } from '../../types';
 import { LeafletMapPicker } from '../../components/LeafletMapPicker';
 import { DashboardLayout, SidebarNavItem } from '../../components/DashboardLayout';
+import { LiveGridDashboard } from '../../components/LiveGridDashboard';
 import { OrdersPaymentsChart, TimeSeriesPoint } from '../../components/OverviewCharts';
 import { StatusBadge } from '../../components/StatusBadge';
 import { BrandLogo } from '../../components/BrandLogo';
@@ -122,6 +130,8 @@ const DEFAULT_CITY_FORM = {
   id: '',
   name: '',
   state: '',
+  pincode: '',
+  address: '',
   lat: 29.3948,
   lng: 79.1265,
   deliveryRupees: '25',
@@ -166,6 +176,7 @@ export function AdminPanel() {
 
   const [section, setSection] = useState<
     | 'overview'
+    | 'grid'
     | 'cities'
     | 'categories'
     | 'master'
@@ -211,6 +222,8 @@ export function AdminPanel() {
 
   // Form states
   const [cityForm, setCityForm] = useState(DEFAULT_CITY_FORM);
+  const [cityLocating, setCityLocating] = useState(false);
+  const [citySearchQuery, setCitySearchQuery] = useState('');
   const [categoryForm, setCategoryForm] = useState(DEFAULT_CATEGORY_FORM);
   const [masterForm, setMasterForm] = useState(DEFAULT_MASTER_FORM);
   const [bulkCsv, setBulkCsv] = useState('');
@@ -375,6 +388,7 @@ export function AdminPanel() {
   // --- CITIES CRUD ---
   const openCreateCityDrawer = () => {
     setCityForm(DEFAULT_CITY_FORM);
+    setCitySearchQuery('');
     setActiveDrawer('city');
   };
 
@@ -383,6 +397,8 @@ export function AdminPanel() {
       id: city._id,
       name: city.name,
       state: city.state,
+      pincode: city.pincode || '',
+      address: city.address || '',
       lat: city.center.lat,
       lng: city.center.lng,
       deliveryRupees: String(Math.round(city.defaultDeliveryFeePaise / 100)),
@@ -392,7 +408,148 @@ export function AdminPanel() {
       cashLimitRupees: String(Math.round(city.riderCashLimitPaise / 100)),
       isActive: city.isActive,
     });
+    setCitySearchQuery('');
     setActiveDrawer('city');
+  };
+
+  const applyGeoToCityForm = (geo: {
+    lat?: number;
+    lng?: number;
+    city?: string;
+    state?: string;
+    pincode?: string;
+    area?: string;
+    formatted?: string;
+  }) => {
+    setCityForm((prev) => ({
+      ...prev,
+      name: geo.city || prev.name,
+      state: geo.state || prev.state,
+      pincode: geo.pincode || prev.pincode,
+      address: geo.formatted || geo.area || prev.address,
+      lat: typeof geo.lat === 'number' ? geo.lat : prev.lat,
+      lng: typeof geo.lng === 'number' ? geo.lng : prev.lng,
+    }));
+  };
+
+  const handleAutoDetectCity = async () => {
+    setCityLocating(true);
+    try {
+      const gpsGeo = await new Promise<{
+        lat: number;
+        lng: number;
+        city?: string;
+        state?: string;
+        pincode?: string;
+        area?: string;
+        formatted?: string;
+      } | null>((resolve) => {
+        if (!navigator.geolocation) {
+          resolve(null);
+          return;
+        }
+        navigator.geolocation.getCurrentPosition(
+          async (pos) => {
+            const { latitude, longitude } = pos.coords;
+            const rev = await reverseGeocodeCoords(latitude, longitude).catch(() => null);
+            resolve(
+              rev
+                ? { ...rev, lat: latitude, lng: longitude }
+                : { lat: latitude, lng: longitude }
+            );
+          },
+          () => resolve(null),
+          { enableHighAccuracy: true, timeout: 7000 }
+        );
+      });
+
+      const resolved = gpsGeo || (await detectLocationByIP().catch(() => null));
+      if (!resolved) {
+        showToast('Could not auto-detect location. Enter pincode or tap on the map.');
+        return;
+      }
+      applyGeoToCityForm({
+        lat: resolved.lat,
+        lng: resolved.lng,
+        city: resolved.area,
+        state: resolved.state,
+        area: resolved.area,
+        formatted: [resolved.area, resolved.state].filter(Boolean).join(', '),
+      });
+      showToast(`Detected ${resolved.area || 'location'}`);
+    } finally {
+      setCityLocating(false);
+    }
+  };
+
+  const handleLocateCityQuery = async (rawQuery?: string) => {
+    const q = (rawQuery ?? citySearchQuery).trim();
+    if (!q) return;
+    setCityLocating(true);
+    try {
+      const cleanPin = q.replace(/\D/g, '');
+      if (/^\d{6}$/.test(cleanPin) && q === cleanPin) {
+        const pinRes = await lookupIndianPincode(cleanPin);
+        if (pinRes.valid) {
+          applyGeoToCityForm({
+            city: pinRes.district || pinRes.area,
+            state: pinRes.state,
+            pincode: pinRes.pincode,
+            area: pinRes.area,
+            formatted: [pinRes.area, pinRes.district, pinRes.state, pinRes.pincode]
+              .filter(Boolean)
+              .join(', '),
+            lat: pinRes.lat,
+            lng: pinRes.lng,
+          });
+          showToast(`Found ${pinRes.district || pinRes.area} (${pinRes.pincode})`);
+          return;
+        }
+      }
+      const geo = await forwardGeocodeQuery(q);
+      if (!geo) {
+        showToast('Location not found. Try a city name or 6-digit pincode.');
+        return;
+      }
+      applyGeoToCityForm({
+        lat: geo.lat,
+        lng: geo.lng,
+        city: geo.area,
+        state: geo.state,
+        area: geo.area,
+        formatted: [geo.area, geo.state].filter(Boolean).join(', '),
+      });
+      showToast(`Pinned ${geo.area || q}`);
+    } finally {
+      setCityLocating(false);
+    }
+  };
+
+  const handleCityMapPinChange = async (lat: number, lng: number) => {
+    setCityForm((prev) => ({ ...prev, lat, lng }));
+    try {
+      const rev = await reverseGeocodeCoords(lat, lng);
+      if (rev) {
+        applyGeoToCityForm({
+          lat,
+          lng,
+          city: rev.area,
+          state: rev.state,
+          area: rev.area,
+          formatted: [rev.area, rev.state].filter(Boolean).join(', '),
+        });
+      }
+    } catch {
+      // ignore reverse-geocode errors on drag/tap
+    }
+  };
+
+  const handleCityPincodeChange = (val: string) => {
+    const cleaned = val.replace(/\D/g, '').slice(0, 6);
+    setCityForm((prev) => ({ ...prev, pincode: cleaned }));
+    if (cleaned.length === 6) {
+      handleLocateCityQuery(cleaned).catch(() => {});
+    }
   };
 
   const handleSaveCity = async (e: React.FormEvent) => {
@@ -402,6 +559,8 @@ export function AdminPanel() {
       const payload = {
         name: cityForm.name.trim(),
         state: cityForm.state.trim(),
+        pincode: cityForm.pincode.trim(),
+        address: cityForm.address.trim(),
         center: { lat: cityForm.lat, lng: cityForm.lng },
         defaultDeliveryFeePaise: Math.max(0, Math.round(Number(cityForm.deliveryRupees || 0) * 100)),
         freeDeliveryAbovePaise: Math.max(0, Math.round(Number(cityForm.freeAboveRupees || 0) * 100)),
@@ -910,6 +1069,7 @@ export function AdminPanel() {
 
   const navItems: SidebarNavItem[] = [
     { id: 'overview', label: 'Overview', icon: LayoutDashboard },
+    { id: 'grid', label: '6km² Grid & Activity', icon: MapPin },
     { id: 'cities', label: 'Cities & Pricing', icon: MapPin, badge: cities.length },
     { id: 'categories', label: 'Categories', icon: Tags, badge: categories.length },
     { id: 'master', label: 'Master Catalog', icon: BookOpen, badge: masterItems.length },
@@ -2474,6 +2634,14 @@ export function AdminPanel() {
         </div>
       )}
 
+      {/* ==================== 6KM GRID & LIVE ACTIVITY ==================== */}
+      {section === 'grid' && (
+        <LiveGridDashboard
+          isSuperAdmin
+          managers={users.filter((u) => u.role === 'city_manager')}
+        />
+      )}
+
       {/* ==================== ANIMATED RIGHT-SIDEBAR DRAWERS ==================== */}
 
       {/* CITY LAUNCH / EDIT DRAWER */}
@@ -2485,7 +2653,48 @@ export function AdminPanel() {
         widthClass="max-w-lg"
       >
         <form onSubmit={handleSaveCity} className="space-y-4">
-          <div className="grid grid-cols-2 gap-3">
+          {/* Auto-Detect & Pincode / Place Lookup */}
+          <div className="rounded-2xl bg-orange-50/70 dark:bg-zinc-900/70 border border-orange-200/80 dark:border-zinc-800 p-3 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] font-black uppercase tracking-wider text-navy dark:text-white">
+                Location Auto-Fill
+              </span>
+              <button
+                type="button"
+                disabled={cityLocating}
+                onClick={handleAutoDetectCity}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#FF5A00] dark:bg-[#F5C451] px-3 py-1.5 text-[11px] font-black text-white dark:text-zinc-950 hover:brightness-105 disabled:opacity-60 transition cursor-pointer"
+              >
+                <Navigation className="w-3 h-3" />
+                {cityLocating ? 'Detecting...' : 'Auto-Detect Location'}
+              </button>
+            </div>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                placeholder="Search city, area, or 6-digit pincode..."
+                value={citySearchQuery}
+                onChange={(e) => setCitySearchQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleLocateCityQuery();
+                  }
+                }}
+                className="ty-input flex-1 rounded-xl px-3 py-1.5 text-xs"
+              />
+              <button
+                type="button"
+                disabled={cityLocating || !citySearchQuery.trim()}
+                onClick={() => handleLocateCityQuery()}
+                className="rounded-xl border border-orange-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-3 py-1.5 text-xs font-extrabold text-navy dark:text-white hover:border-[#FF5A00] dark:hover:border-[#F5C451] disabled:opacity-50 transition cursor-pointer"
+              >
+                Locate
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label className="block text-[11px] font-bold text-slate-600 dark:text-zinc-300 mb-1">
                 City Name
@@ -2510,13 +2719,39 @@ export function AdminPanel() {
                 className="ty-input w-full rounded-xl px-3 py-2 text-xs"
               />
             </div>
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 dark:text-zinc-300 mb-1">
+                Pincode
+              </label>
+              <input
+                type="text"
+                inputMode="numeric"
+                maxLength={6}
+                placeholder="e.g. 263139"
+                value={cityForm.pincode}
+                onChange={(e) => handleCityPincodeChange(e.target.value)}
+                className="ty-input w-full rounded-xl px-3 py-2 text-xs"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-bold text-slate-600 dark:text-zinc-300 mb-1">
+              Exact City / Service Center Location
+            </label>
+            <input
+              placeholder="e.g. Tikonia Chauraha, Haldwani, Nainital, Uttarakhand"
+              value={cityForm.address}
+              onChange={(e) => setCityForm({ ...cityForm, address: e.target.value })}
+              className="ty-input w-full rounded-xl px-3 py-2 text-xs"
+            />
           </div>
 
           <div className="rounded-xl overflow-hidden border border-orange-200/70 dark:border-[#D4AF37]/25">
             <LeafletMapPicker
               lat={cityForm.lat}
               lng={cityForm.lng}
-              onChange={(lat, lng) => setCityForm({ ...cityForm, lat, lng })}
+              onChange={handleCityMapPinChange}
               height="170px"
             />
           </div>

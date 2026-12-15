@@ -8,9 +8,11 @@ import { City } from '../models/City';
 import { User } from '../models/User';
 import { AuthRequest, requireAuth, requireRole } from '../middleware/auth';
 import { AppError } from '../middleware/errorHandler';
-import { generate4DigitOtp, haversineDistanceKm } from '../utils/geo';
-import { emitOrderEvent } from '../services/socket';
+import { generate4DigitOtp, getGridCell, haversineDistanceKm } from '../utils/geo';
+import { emitOrderEvent, emitUserEvent } from '../services/socket';
 import { recordOrderDeliveryLedger } from '../services/ledger';
+import { findNearestAvailableRider } from '../services/dispatch';
+import { recordActivity } from '../services/activity';
 import { env } from '../config/env';
 
 const router = Router();
@@ -39,13 +41,27 @@ const createOrderSchema = z.object({
 
 router.get('/', requireAuth, async (req: AuthRequest, res, next) => {
   try {
-    const { status, storeId, cityId } = req.query;
+    const { status, storeId, cityId, scope } = req.query;
     const filter: Record<string, unknown> = {};
     if (status) filter.status = status;
 
-    switch (req.user!.role) {
+    const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+    if (scope === 'customer') {
+      filter.customerId = req.user!.id;
+      filter.customerDeletedAt = null;
+      filter.$or = [
+        { status: { $nin: ['DELIVERED', 'CANCELLED', 'REJECTED'] } },
+        { createdAt: { $gte: thirtyDaysAgo } },
+      ];
+    } else {
+      switch (req.user!.role) {
       case 'customer':
         filter.customerId = req.user!.id;
+        filter.customerDeletedAt = null;
+        filter.$or = [
+          { status: { $nin: ['DELIVERED', 'CANCELLED', 'REJECTED'] } },
+          { createdAt: { $gte: thirtyDaysAgo } },
+        ];
         break;
       case 'store_owner': {
         const ownedStores = await Store.find({ ownerId: req.user!.id }).select('_id').lean();
@@ -69,6 +85,7 @@ router.get('/', requireAuth, async (req: AuthRequest, res, next) => {
         if (cityId) filter.cityId = cityId;
         if (storeId) filter.storeId = storeId;
         break;
+      }
     }
 
     const orders = await Order.find(filter)
@@ -170,6 +187,16 @@ router.post('/', requireAuth, async (req: AuthRequest, res, next) => {
     const initialStatus: OrderStatus =
       data.paymentMethod === 'online' ? 'PENDING_PAYMENT' : 'PENDING_SHOP_ACCEPTANCE';
 
+    const originLat = city.center?.lat ?? 29.0;
+    const originLng = city.center?.lng ?? 79.0;
+    const storeGrid = getGridCell(storeLat, storeLng, originLat, originLng);
+    const customerGrid = getGridCell(
+      data.deliveryAddress.lat,
+      data.deliveryAddress.lng,
+      originLat,
+      originLng
+    );
+
     const orderNumber = `TY-${Date.now().toString().slice(-6)}-${Math.floor(100 + Math.random() * 900)}`;
 
     const order = await Order.create({
@@ -199,6 +226,8 @@ router.post('/', requireAuth, async (req: AuthRequest, res, next) => {
         ...data.deliveryAddress,
         distanceKm,
       },
+      storeGridId: storeGrid.gridId,
+      customerGridId: customerGrid.gridId,
       statusHistory: [
         {
           status: initialStatus,
@@ -220,6 +249,19 @@ router.post('/', requireAuth, async (req: AuthRequest, res, next) => {
 
     if (initialStatus === 'PENDING_SHOP_ACCEPTANCE' && populated) {
       emitOrderEvent('order:created', populated as never);
+      const custName = (populated.customerId as unknown as { name?: string })?.name || 'Customer';
+      await recordActivity({
+        cityId: city._id,
+        gridId: storeGrid.gridId,
+        orderId: order._id,
+        storeId: store._id,
+        actorId: req.user!.id,
+        actorRole: 'customer',
+        actorName: custName,
+        action: 'ORDER_PLACED',
+        message: `${custName} placed order ${order.orderNumber} at ${store.name} (${distanceKm} km, zone ${storeGrid.gridId})`,
+        location: { lat: data.deliveryAddress.lat, lng: data.deliveryAddress.lng },
+      });
     }
 
     res.status(201).json({ order: populated });
@@ -327,6 +369,37 @@ router.patch('/:id/shop-status', requireAuth, requireRole('store_owner', 'city_m
       actorId: req.user!.id as never,
       at: new Date(),
     });
+
+    // Auto-assign nearest online rider when store confirms/prepares the order
+    let autoAssignedRider: { name: string; riderToStoreKm: number; totalTripKm: number } | null = null;
+    if (['ACCEPTED', 'PREPARING', 'READY_FOR_PICKUP'].includes(status) && !order.deliveryPartnerId) {
+      const [sLng, sLat] = store.location.coordinates;
+      const match = await findNearestAvailableRider({
+        cityId: order.cityId,
+        storeLat: sLat,
+        storeLng: sLng,
+        customerLat: order.deliveryAddress.lat,
+        customerLng: order.deliveryAddress.lng,
+        paymentMethod: order.paymentMethod,
+      });
+      if (match) {
+        order.deliveryPartnerId = match.rider._id;
+        order.riderToStoreKm = match.riderToStoreKm;
+        order.totalTripKm = match.totalTripKm;
+        order.statusHistory.push({
+          status,
+          note: `Auto-assigned nearest rider ${match.rider.name} (${match.riderToStoreKm} km to store, ${match.totalTripKm} km total)`,
+          actorId: req.user!.id as never,
+          at: new Date(),
+        });
+        autoAssignedRider = {
+          name: match.rider.name,
+          riderToStoreKm: match.riderToStoreKm,
+          totalTripKm: match.totalTripKm,
+        };
+      }
+    }
+
     await order.save();
 
     const populated = await Order.findById(order._id)
@@ -338,6 +411,24 @@ router.patch('/:id/shop-status', requireAuth, requireRole('store_owner', 'city_m
 
     if (populated) {
       emitOrderEvent('order:updated', populated as never);
+      if (autoAssignedRider) {
+        emitOrderEvent('rider:assigned', populated as never);
+      }
+      const [sLng, sLat] = store.location.coordinates;
+      await recordActivity({
+        cityId: order.cityId,
+        gridId: order.storeGridId,
+        orderId: order._id,
+        storeId: store._id,
+        actorId: req.user!.id,
+        actorRole: 'store_owner',
+        actorName: store.name,
+        action: `STORE_${status}`,
+        message: autoAssignedRider
+          ? `${store.name} confirmed ${order.orderNumber} (${status}) & auto-assigned nearest rider ${autoAssignedRider.name} (${autoAssignedRider.riderToStoreKm} km away)`
+          : `${store.name} updated ${order.orderNumber} to ${status}`,
+        location: { lat: sLat, lng: sLng },
+      });
     }
 
     res.json({ order: populated });
@@ -360,6 +451,14 @@ router.post('/:id/assign-rider', requireAuth, requireRole('delivery_partner', 'c
 
     const rider = await User.findOne({ _id: targetRiderId, role: 'delivery_partner', isActive: true });
     if (!rider) throw new AppError('Delivery partner not found', 404);
+    if (!rider.riderProfile?.isOnline) {
+      throw new AppError(
+        req.user!.role === 'delivery_partner'
+          ? 'You are OFFLINE. Go ONLINE to accept delivery orders.'
+          : `${rider.name} is currently OFFLINE and cannot accept orders.`,
+        400
+      );
+    }
 
     if (req.user!.role === 'city_manager' && req.user!.cityId && req.user!.cityId !== String(order.cityId)) {
       throw new AppError('Order belongs to another city', 403);
@@ -445,6 +544,18 @@ router.post('/:id/pickup', requireAuth, requireRole('delivery_partner', 'city_ma
 
     if (populated) {
       emitOrderEvent('order:updated', populated as never);
+      const riderName = (populated.deliveryPartnerId as unknown as { name?: string })?.name || 'Rider';
+      await recordActivity({
+        cityId: order.cityId,
+        gridId: order.storeGridId,
+        orderId: order._id,
+        storeId: order.storeId,
+        actorId: req.user!.id,
+        actorRole: 'delivery_partner',
+        actorName: riderName,
+        action: 'ORDER_PICKED_UP',
+        message: `Rider ${riderName} picked up ${order.orderNumber} & is OUT FOR DELIVERY`,
+      });
     }
 
     res.json({ order: populated });
@@ -505,6 +616,19 @@ router.post('/:id/deliver', requireAuth, requireRole('delivery_partner', 'city_m
 
     if (populated) {
       emitOrderEvent('order:updated', populated as never);
+      const riderName = (populated.deliveryPartnerId as unknown as { name?: string })?.name || 'Rider';
+      await recordActivity({
+        cityId: order.cityId,
+        gridId: order.customerGridId || order.storeGridId,
+        orderId: order._id,
+        storeId: order.storeId,
+        actorId: req.user!.id,
+        actorRole: 'delivery_partner',
+        actorName: riderName,
+        action: 'ORDER_DELIVERED',
+        message: `Rider ${riderName} delivered ${order.orderNumber} to customer`,
+        location: { lat: order.deliveryAddress.lat, lng: order.deliveryAddress.lng },
+      });
     }
 
     res.json({ order: populated });
@@ -585,6 +709,25 @@ router.post('/:id/review', requireAuth, async (req: AuthRequest, res, next) => {
     }
 
     res.json({ order });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/:id', requireAuth, async (req: AuthRequest, res, next) => {
+  try {
+    const order = await Order.findById(req.params.id);
+    if (!order) throw new AppError('Order not found', 404);
+    if (String(order.customerId) !== req.user!.id) {
+      throw new AppError('Unauthorized', 403);
+    }
+    if (!['DELIVERED', 'CANCELLED', 'REJECTED'].includes(order.status)) {
+      throw new AppError('Cancel the active order before deleting it', 400);
+    }
+    order.customerDeletedAt = new Date();
+    await order.save();
+    emitUserEvent(req.user!.id, 'order:deleted', { orderId: String(order._id) });
+    res.json({ deleted: true, orderId: String(order._id) });
   } catch (err) {
     next(err);
   }

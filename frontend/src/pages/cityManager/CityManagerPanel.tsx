@@ -7,6 +7,7 @@ import {
   UserPlus,
   ShoppingBag,
   TrendingUp,
+  MapPin,
 } from 'lucide-react';
 import { apiFetch, formatINR } from '../../api/client';
 import { useApp } from '../../context/AppContext';
@@ -14,6 +15,7 @@ import { Order, Store, User } from '../../types';
 import { StatusBadge } from '../../components/StatusBadge';
 import { DashboardLayout, SidebarNavItem } from '../../components/DashboardLayout';
 import { RightDrawer } from '../../components/RightDrawer';
+import { LiveGridDashboard } from '../../components/LiveGridDashboard';
 
 interface CityAnalytics {
   totalOrders: number;
@@ -28,7 +30,7 @@ interface CityAnalytics {
 
 export function CityManagerPanel() {
   const { user, socket, showToast } = useApp();
-  const [section, setSection] = useState<'dispatch' | 'riders' | 'stores'>('dispatch');
+  const [section, setSection] = useState<'dispatch' | 'grid' | 'riders' | 'stores'>('dispatch');
   const [provisionOpen, setProvisionOpen] = useState(false);
   const [dispatchTab, setDispatchTab] = useState<'active' | 'completed'>('active');
 
@@ -158,6 +160,7 @@ export function CityManagerPanel() {
 
   const navItems: SidebarNavItem[] = [
     { id: 'dispatch', label: 'Dispatch Board', icon: Bike, badge: orders.length },
+    { id: 'grid', label: '6km² Grid & Activity', icon: MapPin },
     { id: 'riders', label: 'Riders & Cash Desk', icon: Banknote, badge: riders.length },
     { id: 'stores', label: 'City Stores', icon: StoreIcon, badge: stores.length },
   ];
@@ -438,6 +441,8 @@ export function CityManagerPanel() {
           ))}
         </div>
       )}
+
+      {section === 'grid' && <LiveGridDashboard />}
 
       {section === 'stores' && (
         <div className="grid gap-4 md:grid-cols-2 animate-ty-enter">

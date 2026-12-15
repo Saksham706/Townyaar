@@ -14,6 +14,12 @@ export interface IRiderProfile {
   cashInHandPaise: number;
   earningsBalancePaise: number;
   totalDeliveries: number;
+  location?: {
+    type: 'Point';
+    coordinates: [number, number]; // [lng, lat]
+  };
+  gridId?: string;
+  lastLocationAt?: Date;
 }
 
 export interface IUser extends Document {
@@ -22,7 +28,9 @@ export interface IUser extends Document {
   email?: string;
   role: UserRole;
   cityId?: Types.ObjectId;
+  assignedGridIds?: string[];
   isActive: boolean;
+  wishlist?: Types.ObjectId[];
   riderProfile?: IRiderProfile;
   createdAt: Date;
   updatedAt: Date;
@@ -40,6 +48,19 @@ const RiderProfileSchema = new Schema<IRiderProfile>(
     cashInHandPaise: { type: Number, default: 0 },
     earningsBalancePaise: { type: Number, default: 0 },
     totalDeliveries: { type: Number, default: 0 },
+    location: {
+      type: {
+        type: String,
+        enum: ['Point'],
+        default: 'Point',
+      },
+      coordinates: {
+        type: [Number],
+        default: undefined,
+      },
+    },
+    gridId: { type: String, default: '' },
+    lastLocationAt: { type: Date },
   },
   { _id: false }
 );
@@ -56,7 +77,9 @@ const UserSchema = new Schema<IUser>(
       index: true,
     },
     cityId: { type: Schema.Types.ObjectId, ref: 'City', index: true },
+    assignedGridIds: [{ type: String }],
     isActive: { type: Boolean, default: true },
+    wishlist: [{ type: Schema.Types.ObjectId, ref: 'StoreProduct' }],
     riderProfile: { type: RiderProfileSchema },
   },
   { timestamps: true }

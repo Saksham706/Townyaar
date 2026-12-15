@@ -57,6 +57,10 @@ export interface IOrder extends Document {
     lng: number;
     distanceKm: number;
   };
+  storeGridId?: string;
+  customerGridId?: string;
+  riderToStoreKm?: number;
+  totalTripKm?: number;
   statusHistory: Array<{
     status: OrderStatus;
     note: string;
@@ -70,6 +74,7 @@ export interface IOrder extends Document {
     createdAt: Date;
   };
   ledgerRecorded: boolean;
+  customerDeletedAt?: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -144,6 +149,10 @@ const OrderSchema = new Schema<IOrder>(
       lng: { type: Number, required: true },
       distanceKm: { type: Number, default: 1 },
     },
+    storeGridId: { type: String, index: true },
+    customerGridId: { type: String, index: true },
+    riderToStoreKm: { type: Number },
+    totalTripKm: { type: Number },
     statusHistory: [
       {
         status: { type: String, required: true },
@@ -159,6 +168,7 @@ const OrderSchema = new Schema<IOrder>(
       createdAt: { type: Date },
     },
     ledgerRecorded: { type: Boolean, default: false },
+    customerDeletedAt: { type: Date, default: null, index: true },
   },
   { timestamps: true }
 );

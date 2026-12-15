@@ -23,6 +23,8 @@ import {
   Clock,
   MapPin,
   Sparkles,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import { apiFetch, formatINR, uploadImageFile } from '../../api/client';
 import { useApp } from '../../context/AppContext';
@@ -50,18 +52,47 @@ import {
 type StoreOverviewPeriod = 'today' | 'weekly' | 'monthly' | 'all';
 type StoreDrawerType = null | 'createStore' | 'editStore' | 'addProduct' | 'editProduct' | 'csv';
 
-function playAlertBeep() {
+let sharedAudioCtx: AudioContext | null = null;
+
+function getAudioContext(): AudioContext | null {
   try {
-    const ctx = new AudioContext();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(880, ctx.currentTime);
-    gain.gain.setValueAtTime(0.15, ctx.currentTime);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start();
-    osc.stop(ctx.currentTime + 0.25);
+    const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!Ctx) return null;
+    if (!sharedAudioCtx) {
+      sharedAudioCtx = new Ctx();
+    }
+    if (sharedAudioCtx.state === 'suspended') {
+      sharedAudioCtx.resume().catch(() => {});
+    }
+    return sharedAudioCtx;
+  } catch {
+    return null;
+  }
+}
+
+function playOrderRingtone() {
+  try {
+    const ctx = getAudioContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    // Two-burst melodic order ringtone chime (D5 -> A5 -> D6, repeated)
+    const notes = [587.33, 880, 1174.66];
+    [0, 0.55].forEach((burstOffset) => {
+      notes.forEach((freq, idx) => {
+        const start = now + burstOffset + idx * 0.11;
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(freq, start);
+        gain.gain.setValueAtTime(0.001, start);
+        gain.gain.exponentialRampToValueAtTime(0.28, start + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.001, start + 0.24);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(start);
+        osc.stop(start + 0.26);
+      });
+    });
   } catch {
     // ignore if browser blocks audio
   }
@@ -86,6 +117,13 @@ export function StoreOwnerPanel() {
   const [ledgerTab, setLedgerTab] = useState<'all' | 'credits' | 'payouts'>('all');
   const [ledgerSearch, setLedgerSearch] = useState('');
   const [refreshing, setRefreshing] = useState(false);
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('ty_store_sound') !== '0';
+    } catch {
+      return true;
+    }
+  });
 
   // Data
   const [orders, setOrders] = useState<Order[]>([]);
@@ -228,10 +266,29 @@ export function StoreOwnerPanel() {
   }, [loadStoreData]);
 
   useEffect(() => {
+    const unlock = () => {
+      getAudioContext();
+    };
+    window.addEventListener('pointerdown', unlock, { passive: true });
+    window.addEventListener('keydown', unlock, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+    };
+  }, []);
+
+  useEffect(() => {
     if (!socket || !activeStoreId) return;
-    socket.emit('join', `store:${activeStoreId}`);
+    const joinStoreRooms = () => {
+      const storeRooms = Array.from(
+        new Set([activeStoreId, ...stores.map((s) => s._id)].filter(Boolean))
+      ).map((id) => `store:${id}`);
+      if (storeRooms.length > 0) socket.emit('join', storeRooms);
+    };
+    joinStoreRooms();
+    socket.on('connect', joinStoreRooms);
     const onNewOrder = (order: Order) => {
-      playAlertBeep();
+      if (soundEnabled) playOrderRingtone();
       showToast(`New order ${order.orderNumber}!`);
       loadStoreData();
     };
@@ -243,11 +300,12 @@ export function StoreOwnerPanel() {
     socket.on('order:updated', onUpdate);
     socket.on('rider:assigned', onUpdate);
     return () => {
+      socket.off('connect', joinStoreRooms);
       socket.off('order:created', onNewOrder);
       socket.off('order:updated', onUpdate);
       socket.off('rider:assigned', onUpdate);
     };
-  }, [socket, activeStoreId, loadStoreData, loadStores, showToast]);
+  }, [socket, activeStoreId, stores, soundEnabled, loadStoreData, loadStores, showToast]);
 
   const loadMasterCatalog = useCallback(
     async (query: string) => {
@@ -647,6 +705,14 @@ export function StoreOwnerPanel() {
     return o.orderNumber.toLowerCase().includes(q) || custName.toLowerCase().includes(q);
   });
 
+  useEffect(() => {
+    if (!soundEnabled || incomingOrders.length === 0) return;
+    const timer = setInterval(() => {
+      playOrderRingtone();
+    }, 10000);
+    return () => clearInterval(timer);
+  }, [soundEnabled, incomingOrders.length]);
+
   const filteredProducts = products.filter((p) => {
     const matchesStock =
       invFilter === 'in_stock' ? p.isAvailable : invFilter === 'out_of_stock' ? !p.isAvailable : true;
@@ -848,6 +914,33 @@ export function StoreOwnerPanel() {
               </span>
             </div>
           )}
+          <button
+            type="button"
+            onClick={() => {
+              const next = !soundEnabled;
+              setSoundEnabled(next);
+              try {
+                localStorage.setItem('ty_store_sound', next ? '1' : '0');
+              } catch {
+                // ignore
+              }
+              if (next) {
+                playOrderRingtone();
+                showToast('Order ringtone enabled');
+              } else {
+                showToast('Order ringtone muted');
+              }
+            }}
+            title={soundEnabled ? 'Order ringtone ON (click to mute)' : 'Order ringtone muted (click to enable)'}
+            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition cursor-pointer active:scale-95 ${
+              soundEnabled
+                ? 'border-orange-200 dark:border-[#D4AF37]/30 bg-orange-50 dark:bg-[#141418] text-[#FF5A00] dark:text-[#F5C451]'
+                : 'border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#141418] text-slate-400 dark:text-zinc-500'
+            }`}
+          >
+            {soundEnabled ? <Volume2 className="w-3 h-3" /> : <VolumeX className="w-3 h-3" />}
+            <span className="hidden md:inline">{soundEnabled ? 'Ringtone On' : 'Muted'}</span>
+          </button>
           <button
             type="button"
             onClick={handleManualRefresh}

@@ -4,8 +4,12 @@ import { parse } from 'csv-parse/sync';
 import { StoreProduct } from '../models/StoreProduct';
 import { Store } from '../models/Store';
 import { MasterProduct } from '../models/MasterProduct';
+import { ProductReview } from '../models/ProductReview';
+import { Order } from '../models/Order';
+import { User } from '../models/User';
 import { AuthRequest, requireAuth, requireRole } from '../middleware/auth';
 import { AppError } from '../middleware/errorHandler';
+import { emitCityEvent } from '../services/socket';
 
 const router = Router();
 
@@ -118,6 +122,7 @@ router.post('/link-master', requireAuth, requireRole('store_owner', 'city_manage
       isAvailable: true,
     });
 
+    emitCityEvent(store.cityId, 'catalog:updated', { storeId: store._id });
     res.status(201).json({ product });
   } catch (err) {
     next(err);
@@ -170,6 +175,7 @@ router.post('/', requireAuth, requireRole('store_owner', 'city_manager', 'super_
       isAvailable: true,
     });
 
+    emitCityEvent(store.cityId, 'catalog:updated', { storeId: store._id });
     res.status(201).json({ product });
   } catch (err) {
     next(err);
@@ -249,6 +255,7 @@ router.patch('/:id/toggle', requireAuth, requireRole('store_owner', 'city_manage
     await assertStoreAccess(String(product.storeId), req);
     product.isAvailable = !product.isAvailable;
     await product.save();
+    emitCityEvent(product.cityId, 'catalog:updated', { productId: product._id });
     res.json({ product });
   } catch (err) {
     next(err);
@@ -285,7 +292,105 @@ router.patch('/:id', requireAuth, requireRole('store_owner', 'city_manager', 'su
 
     Object.assign(product, data);
     await product.save();
+    emitCityEvent(product.cityId, 'catalog:updated', { productId: product._id });
     res.json({ product });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * Get all reviews & rating breakdown for a StoreProduct
+ */
+router.get('/:id/reviews', async (req, res, next) => {
+  try {
+    const product = await StoreProduct.findById(req.params.id).lean();
+    if (!product) throw new AppError('Product not found', 404);
+
+    const reviews = await ProductReview.find({ storeProductId: product._id })
+      .sort({ createdAt: -1 })
+      .lean();
+
+    const breakdown: Record<number, number> = { 5: 0, 4: 0, 3: 0, 2: 0, 1: 0 };
+    let sum = 0;
+    for (const r of reviews) {
+      const star = Math.min(5, Math.max(1, Math.round(r.rating)));
+      breakdown[star] = (breakdown[star] || 0) + 1;
+      sum += r.rating;
+    }
+
+    const ratingCount = reviews.length;
+    const ratingAvg = ratingCount > 0 ? Number((sum / ratingCount).toFixed(1)) : 0;
+
+    res.json({ reviews, ratingAvg, ratingCount, breakdown });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * Submit or update a verified product review (with photos) after order is DELIVERED
+ */
+router.post('/:id/reviews', requireAuth, async (req: AuthRequest, res, next) => {
+  try {
+    const data = z
+      .object({
+        orderId: z.string().optional(),
+        rating: z.number().int().min(1).max(5),
+        comment: z.string().max(1000).default(''),
+        photos: z.array(z.string().trim()).max(6).default([]),
+      })
+      .parse(req.body);
+
+    const product = await StoreProduct.findById(req.params.id);
+    if (!product) throw new AppError('Product not found', 404);
+
+    const orderFilter: Record<string, unknown> = {
+      customerId: req.user!.id,
+      status: 'DELIVERED',
+      'items.storeProductId': product._id,
+    };
+    if (data.orderId) orderFilter._id = data.orderId;
+
+    const deliveredOrder = await Order.findOne(orderFilter).sort({ createdAt: -1 }).lean();
+    if (!deliveredOrder) {
+      throw new AppError('You can only review products from a delivered order', 403);
+    }
+
+    const userDoc = await User.findById(req.user!.id).select('name').lean();
+    const userName = userDoc?.name || 'Verified Customer';
+
+    const review = await ProductReview.findOneAndUpdate(
+      {
+        orderId: deliveredOrder._id,
+        storeProductId: product._id,
+        userId: req.user!.id,
+      },
+      {
+        $set: {
+          userName,
+          rating: data.rating,
+          comment: data.comment.trim(),
+          photos: data.photos.filter(Boolean),
+          verifiedPurchase: true,
+        },
+      },
+      { new: true, upsert: true }
+    );
+
+    const allReviews = await ProductReview.find({ storeProductId: product._id }).lean();
+    const count = allReviews.length;
+    const avg =
+      count > 0
+        ? Number((allReviews.reduce((s, r) => s + r.rating, 0) / count).toFixed(1))
+        : 0;
+
+    product.ratingCount = count;
+    product.ratingAvg = avg;
+    await product.save();
+
+    emitCityEvent(product.cityId, 'catalog:updated', { productId: product._id });
+    res.status(201).json({ review, ratingAvg: avg, ratingCount: count });
   } catch (err) {
     next(err);
   }

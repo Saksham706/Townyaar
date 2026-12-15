@@ -2,8 +2,9 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { buildDefaultWeeklySchedule, Store, WEEK_DAYS } from '../models/Store';
 import { AuthRequest, requireAuth, requireRole } from '../middleware/auth';
-import { haversineDistanceKm, slugify } from '../utils/geo';
+import { getGridCell, haversineDistanceKm, slugify } from '../utils/geo';
 import { AppError } from '../middleware/errorHandler';
+import { emitCityEvent } from '../services/socket';
 
 const router = Router();
 
@@ -51,28 +52,95 @@ router.get('/', async (req, res, next) => {
 
     const stores = await Store.find(filter)
       .populate('categoryId', 'name slug icon')
-      .populate('cityId', 'name slug defaultDeliveryFeePaise freeDeliveryAbovePaise')
+      .populate('cityId', 'name slug defaultDeliveryFeePaise freeDeliveryAbovePaise center')
       .populate('ownerId', 'name phone')
       .sort({ isFeatured: -1, ratingAvg: -1 })
       .lean();
 
     const userLat = lat ? Number(lat) : null;
     const userLng = lng ? Number(lng) : null;
+    const hasCoords = userLat !== null && userLng !== null && !Number.isNaN(userLat) && !Number.isNaN(userLng);
 
     const enriched = stores.map((s) => {
       const [sLng, sLat] = s.location?.coordinates || [0, 0];
-      const distanceKm =
-        userLat !== null && userLng !== null && !Number.isNaN(userLat) && !Number.isNaN(userLng)
-          ? haversineDistanceKm(userLat, userLng, sLat, sLng)
-          : null;
+      const cityCenter = (s.cityId as unknown as { center?: { lat: number; lng: number } })?.center;
+      const originLat = cityCenter?.lat ?? 29.0;
+      const originLng = cityCenter?.lng ?? 79.0;
+      const storeCell = getGridCell(sLat, sLng, originLat, originLng);
+      const userCell = hasCoords ? getGridCell(userLat!, userLng!, originLat, originLng) : null;
+      const distanceKm = hasCoords ? haversineDistanceKm(userLat!, userLng!, sLat, sLng) : null;
+      const sameGrid = userCell ? storeCell.gridId === userCell.gridId : false;
+
       return {
         ...s,
         distanceKm,
-        isWithinRadius: distanceKm === null ? true : distanceKm <= s.deliveryRadiusKm,
+        gridId: storeCell.gridId,
+        sameGrid,
+        isWithinRadius: distanceKm === null ? true : distanceKm <= s.deliveryRadiusKm || sameGrid,
       };
     });
 
+    if (hasCoords) {
+      enriched.sort((a, b) => {
+        if (a.sameGrid !== b.sameGrid) return a.sameGrid ? -1 : 1;
+        return (a.distanceKm ?? 9999) - (b.distanceKm ?? 9999);
+      });
+    }
+
     res.json({ stores: enriched });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * Find the nearest open & approved store to a customer's (lat, lng) within 6km square grid / delivery radius.
+ */
+router.get('/nearest', async (req, res, next) => {
+  try {
+    const lat = Number(req.query.lat);
+    const lng = Number(req.query.lng);
+    if (Number.isNaN(lat) || Number.isNaN(lng)) {
+      throw new AppError('Valid lat and lng query parameters are required', 400);
+    }
+
+    const filter: Record<string, unknown> = { isApproved: true, isOpen: true };
+    if (req.query.cityId) filter.cityId = req.query.cityId;
+    if (req.query.categoryId) filter.categoryId = req.query.categoryId;
+
+    const stores = await Store.find(filter)
+      .populate('categoryId', 'name slug icon')
+      .populate('cityId', 'name slug defaultDeliveryFeePaise freeDeliveryAbovePaise center')
+      .lean();
+
+    const ranked = stores
+      .map((s) => {
+        const [sLng, sLat] = s.location?.coordinates || [0, 0];
+        const cityCenter = (s.cityId as unknown as { center?: { lat: number; lng: number } })?.center;
+        const originLat = cityCenter?.lat ?? 29.0;
+        const originLng = cityCenter?.lng ?? 79.0;
+        const storeCell = getGridCell(sLat, sLng, originLat, originLng);
+        const userCell = getGridCell(lat, lng, originLat, originLng);
+        const distanceKm = haversineDistanceKm(lat, lng, sLat, sLng);
+        const sameGrid = storeCell.gridId === userCell.gridId;
+        return {
+          ...s,
+          distanceKm,
+          gridId: storeCell.gridId,
+          customerGridId: userCell.gridId,
+          sameGrid,
+          isWithinRadius: distanceKm <= s.deliveryRadiusKm || sameGrid,
+        };
+      })
+      .sort((a, b) => {
+        if (a.sameGrid !== b.sameGrid) return a.sameGrid ? -1 : 1;
+        return a.distanceKm - b.distanceKm;
+      });
+
+    res.json({
+      nearestStore: ranked[0] || null,
+      stores: ranked,
+    });
   } catch (err) {
     next(err);
   }
@@ -148,6 +216,7 @@ router.post('/', requireAuth, requireRole('store_owner', 'city_manager', 'super_
       .populate('cityId', 'name slug')
       .populate('categoryId', 'name slug icon');
 
+    emitCityEvent(store.cityId, 'store:updated', { storeId: store._id });
     res.status(201).json({ store: populated });
   } catch (err) {
     next(err);
@@ -210,6 +279,7 @@ router.patch('/:id', requireAuth, requireRole('store_owner', 'city_manager', 'su
       .populate('categoryId', 'name slug icon')
       .populate('ownerId', 'name phone');
 
+    emitCityEvent(store.cityId, 'store:updated', { storeId: store._id });
     res.json({ store: updated });
   } catch (err) {
     next(err);
@@ -228,6 +298,7 @@ router.delete('/:id', requireAuth, requireRole('super_admin', 'city_manager'), a
       throw new AppError('City Manager can only delete stores in their city', 403);
     }
     await Store.findByIdAndDelete(store._id);
+    emitCityEvent(store.cityId, 'store:updated', { storeId: store._id });
     res.json({ deleted: true });
   } catch (err) {
     next(err);

@@ -9,6 +9,17 @@ import {
   User,
   UserRole,
 } from '../types';
+import {
+  playNotificationChime,
+  startRingtoneLoop,
+  stopRingtoneLoop,
+  unlockRingtoneAudio,
+} from '../utils/ringtone';
+import {
+  registerPushServiceWorker,
+  requestWebPushPermission,
+  showWebPushNotification,
+} from '../utils/webPush';
 
 export interface CartItem {
   storeProductId: string;
@@ -77,6 +88,12 @@ interface AppContextValue {
   socket: Socket | null;
   toast: string | null;
   showToast: (msg: string) => void;
+  soundEnabled: boolean;
+  toggleSound: () => void;
+  pushPermission: NotificationPermission;
+  requestPushPermission: () => Promise<void>;
+  activeRingtoneAlert: { title: string; message: string; variant: 'store' | 'rider' } | null;
+  dismissRingtoneAlert: () => void;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -105,6 +122,45 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   });
   const [socket, setSocket] = useState<Socket | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('ty_sound_enabled') !== '0';
+    } catch {
+      return true;
+    }
+  });
+  const [pushPermission, setPushPermission] = useState<NotificationPermission>(() =>
+    typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : 'default'
+  );
+  const [activeRingtoneAlert, setActiveRingtoneAlert] = useState<{
+    title: string;
+    message: string;
+    variant: 'store' | 'rider';
+  } | null>(null);
+
+  const toggleSound = useCallback(() => {
+    unlockRingtoneAudio();
+    setSoundEnabled((prev) => {
+      const next = !prev;
+      localStorage.setItem('ty_sound_enabled', next ? '1' : '0');
+      if (!next) stopRingtoneLoop();
+      return next;
+    });
+  }, []);
+
+  const dismissRingtoneAlert = useCallback(() => {
+    stopRingtoneLoop();
+    setActiveRingtoneAlert(null);
+  }, []);
+
+  const requestPushPermission = useCallback(async () => {
+    unlockRingtoneAudio();
+    const perm = await requestWebPushPermission();
+    setPushPermission(perm);
+    if (perm === 'granted') {
+      showWebPushNotification('TownYaar Alerts Enabled', 'You will now receive real-time order & dispatch notifications.');
+    }
+  }, []);
 
   const setTheme = useCallback((next: ThemeMode) => {
     setThemeState(next);
@@ -185,6 +241,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     refreshCities();
     refreshConfig();
+    registerPushServiceWorker();
+    const unlock = () => unlockRingtoneAudio();
+    window.addEventListener('pointerdown', unlock, { once: true });
+    return () => window.removeEventListener('pointerdown', unlock);
   }, [refreshCities, refreshConfig]);
 
   useEffect(() => {
@@ -192,20 +252,110 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [refreshUser]);
 
   useEffect(() => {
-    const s = io('/', { transports: ['websocket', 'polling'] });
-    setSocket(s);
+    let activeSocket: Socket | null = null;
+    // Defer socket creation by one tick so React StrictMode's immediate
+    // mount -> unmount -> remount cycle in dev cancels the first timer
+    // instead of aborting an in-flight WebSocket handshake.
+    const timer = window.setTimeout(() => {
+      activeSocket = io(import.meta.env.VITE_SOCKET_URL || '/', {
+        transports: ['polling', 'websocket'],
+      });
+      setSocket(activeSocket);
+    }, 0);
+
     return () => {
-      s.disconnect();
+      window.clearTimeout(timer);
+      if (activeSocket) {
+        activeSocket.disconnect();
+      }
     };
   }, []);
 
   useEffect(() => {
-    if (!socket || !user) return;
-    const rooms = [`user:${user._id}`];
-    if (selectedCityId) rooms.push(`city:${selectedCityId}`);
-    if (user.role === 'delivery_partner') rooms.push(`rider:${user._id}`);
-    socket.emit('join', rooms);
+    if (!socket) return;
+    const joinRooms = () => {
+      const rooms: string[] = [];
+      if (user) {
+        rooms.push(`user:${user._id}`);
+        if (user.role === 'delivery_partner') rooms.push(`rider:${user._id}`);
+        if (user.role === 'super_admin') rooms.push('admin');
+        if (user.assignedGridIds && user.assignedGridIds.length > 0) {
+          user.assignedGridIds.forEach((gid) => rooms.push(`grid:${gid}`));
+        }
+      }
+      if (selectedCityId) rooms.push(`city:${selectedCityId}`);
+      if (rooms.length > 0) socket.emit('join', rooms);
+    };
+    joinRooms();
+    socket.on('connect', joinRooms);
+    return () => {
+      socket.off('connect', joinRooms);
+    };
   }, [socket, user, selectedCityId]);
+
+  useEffect(() => {
+    if (!socket || !user) return;
+
+    const handleOrderCreated = (order: { orderNumber?: string; storeId?: { name?: string }; storeGridId?: string }) => {
+      const orderNum = order?.orderNumber || 'New Order';
+      if (user.role === 'store_owner') {
+        if (soundEnabled) startRingtoneLoop('store');
+        setActiveRingtoneAlert({
+          title: `New Order ${orderNum}`,
+          message: 'A customer placed an order at your nearest store. Please confirm!',
+          variant: 'store',
+        });
+        showWebPushNotification(`New Order ${orderNum}`, 'Tap to confirm and auto-assign nearest rider.', `order-new-${orderNum}`, '/store-owner');
+      } else if (user.role === 'city_manager' || user.role === 'super_admin') {
+        if (soundEnabled) playNotificationChime();
+        showWebPushNotification(`Order Placed: ${orderNum}`, `Zone ${order?.storeGridId || 'City'}`, `admin-new-${orderNum}`);
+      }
+    };
+
+    const handleRiderAssigned = (order: {
+      orderNumber?: string;
+      deliveryPartnerId?: { _id?: string; name?: string } | string;
+      storeId?: { name?: string };
+      riderToStoreKm?: number;
+    }) => {
+      const riderId =
+        typeof order?.deliveryPartnerId === 'string'
+          ? order.deliveryPartnerId
+          : order?.deliveryPartnerId?._id;
+      const orderNum = order?.orderNumber || 'Order';
+
+      if (user.role === 'delivery_partner' && riderId === user._id) {
+        if (soundEnabled) startRingtoneLoop('rider');
+        setActiveRingtoneAlert({
+          title: `Delivery Assigned: ${orderNum}`,
+          message: `Pickup at ${order?.storeId?.name || 'Store'} (${order?.riderToStoreKm ?? 0} km away)`,
+          variant: 'rider',
+        });
+        showWebPushNotification(`New Delivery: ${orderNum}`, `Pickup from ${order?.storeId?.name || 'Store'}`, `rider-assign-${orderNum}`, '/delivery-partner');
+      } else if (user.role === 'customer') {
+        if (soundEnabled) playNotificationChime();
+        showWebPushNotification(`Rider Assigned (${orderNum})`, 'A delivery partner is on the way to the store.', `cust-assign-${orderNum}`);
+      }
+    };
+
+    const handleOrderUpdated = (order: { orderNumber?: string; status?: string; customerId?: { _id?: string } | string }) => {
+      const custId = typeof order?.customerId === 'string' ? order.customerId : order?.customerId?._id;
+      const orderNum = order?.orderNumber || 'Order';
+      if (user.role === 'customer' && custId === user._id) {
+        if (soundEnabled) playNotificationChime();
+        showWebPushNotification(`Order ${orderNum}: ${order?.status}`, 'Your order status just updated.', `cust-upd-${orderNum}-${order?.status}`);
+      }
+    };
+
+    socket.on('order:created', handleOrderCreated);
+    socket.on('rider:assigned', handleRiderAssigned);
+    socket.on('order:updated', handleOrderUpdated);
+    return () => {
+      socket.off('order:created', handleOrderCreated);
+      socket.off('rider:assigned', handleRiderAssigned);
+      socket.off('order:updated', handleOrderUpdated);
+    };
+  }, [socket, user, soundEnabled]);
 
   useEffect(() => {
     if (cartStore) localStorage.setItem('ty_cart_store', JSON.stringify(cartStore));
@@ -304,6 +454,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         socket,
         toast,
         showToast,
+        soundEnabled,
+        toggleSound,
+        pushPermission,
+        requestPushPermission,
+        activeRingtoneAlert,
+        dismissRingtoneAlert,
       }}
     >
       {children}

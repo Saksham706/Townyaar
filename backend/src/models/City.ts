@@ -4,6 +4,8 @@ export interface ICity extends Document {
   name: string;
   slug: string;
   state: string;
+  pincode?: string;
+  address?: string;
   center: {
     lat: number;
     lng: number;
@@ -23,6 +25,8 @@ const CitySchema = new Schema<ICity>(
     name: { type: String, required: true, trim: true },
     slug: { type: String, required: true, unique: true, lowercase: true, trim: true },
     state: { type: String, required: true, trim: true, default: 'Uttarakhand' },
+    pincode: { type: String, trim: true, default: '' },
+    address: { type: String, trim: true, default: '' },
     center: {
       lat: { type: Number, required: true },
       lng: { type: Number, required: true },

@@ -5,6 +5,9 @@ import { Order } from '../models/Order';
 import { City } from '../models/City';
 import { AuthRequest, requireAuth, requireRole } from '../middleware/auth';
 import { AppError } from '../middleware/errorHandler';
+import { getGridCell, shortestTripDistanceKm } from '../utils/geo';
+import { emitRiderLocationEvent } from '../services/socket';
+import { recordActivity } from '../services/activity';
 
 const router = Router();
 
@@ -71,6 +74,18 @@ router.get('/available-orders', requireAuth, requireRole('delivery_partner'), as
     const city = rider.cityId ? await City.findById(rider.cityId).lean() : null;
     const cashLimitPaise = city?.riderCashLimitPaise ?? 200000;
     const cashInHandPaise = rider.riderProfile?.cashInHandPaise ?? 0;
+    const isOnline = Boolean(rider.riderProfile?.isOnline);
+
+    if (!isOnline) {
+      res.json({
+        orders: [],
+        isOnline: false,
+        cashInHandPaise,
+        cashLimitPaise,
+        codBlocked: cashInHandPaise >= cashLimitPaise,
+      });
+      return;
+    }
 
     const filter: Record<string, unknown> = {
       deliveryPartnerId: { $exists: false },
@@ -84,12 +99,108 @@ router.get('/available-orders', requireAuth, requireRole('delivery_partner'), as
       .sort({ createdAt: 1 })
       .lean();
 
+    const originLat = city?.center?.lat ?? 29.0;
+    const originLng = city?.center?.lng ?? 79.0;
+    const rCoords = rider.riderProfile?.location?.coordinates;
+    const hasRiderCoords = Array.isArray(rCoords) && rCoords.length === 2;
+    const riderLat = hasRiderCoords ? rCoords[1] : originLat;
+    const riderLng = hasRiderCoords ? rCoords[0] : originLng;
+    const riderGrid = getGridCell(riderLat, riderLng, originLat, originLng);
+
+    const enrichedOrders = orders
+      .map((o) => {
+        const storeObj = o.storeId as unknown as { location?: { coordinates?: [number, number] } };
+        const [sLng, sLat] = storeObj?.location?.coordinates || [originLng, originLat];
+        const cLat = o.deliveryAddress?.lat ?? sLat;
+        const cLng = o.deliveryAddress?.lng ?? sLng;
+        const trip = shortestTripDistanceKm(riderLat, riderLng, sLat, sLng, cLat, cLng);
+        const storeGrid = getGridCell(sLat, sLng, originLat, originLng);
+        return {
+          ...o,
+          riderToStoreKm: trip.riderToStoreKm,
+          storeToCustomerKm: trip.storeToCustomerKm,
+          totalTripKm: trip.totalTripKm,
+          sameGrid: storeGrid.gridId === riderGrid.gridId,
+        };
+      })
+      .sort((a, b) => {
+        if (a.sameGrid !== b.sameGrid) return a.sameGrid ? -1 : 1;
+        return a.totalTripKm - b.totalTripKm;
+      });
+
     res.json({
-      orders,
+      orders: enrichedOrders,
+      isOnline: true,
       cashInHandPaise,
       cashLimitPaise,
       codBlocked: cashInHandPaise >= cashLimitPaise,
+      riderGridId: riderGrid.gridId,
     });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * Rider updates live GPS/map location -> maps to 6km x 6km square grid & notifies admins
+ */
+router.post('/location', requireAuth, requireRole('delivery_partner'), async (req: AuthRequest, res, next) => {
+  try {
+    const { lat, lng } = z
+      .object({
+        lat: z.number().min(-90).max(90),
+        lng: z.number().min(-180).max(180),
+      })
+      .parse(req.body);
+
+    const rider = await User.findById(req.user!.id);
+    if (!rider) throw new AppError('Rider not found', 404);
+
+    const city = rider.cityId ? await City.findById(rider.cityId).lean() : null;
+    const originLat = city?.center?.lat ?? 29.0;
+    const originLng = city?.center?.lng ?? 79.0;
+    const cell = getGridCell(lat, lng, originLat, originLng);
+
+    if (!rider.riderProfile) {
+      rider.riderProfile = {
+        isOnline: true,
+        vehicleType: 'bike',
+        vehicleNumber: '',
+        cashInHandPaise: 0,
+        earningsBalancePaise: 0,
+        totalDeliveries: 0,
+      };
+    }
+
+    rider.riderProfile.location = {
+      type: 'Point',
+      coordinates: [lng, lat],
+    };
+    rider.riderProfile.gridId = cell.gridId;
+    rider.riderProfile.lastLocationAt = new Date();
+    await rider.save();
+
+    emitRiderLocationEvent({
+      riderId: String(rider._id),
+      cityId: rider.cityId,
+      gridId: cell.gridId,
+      lat,
+      lng,
+      name: rider.name,
+    });
+
+    await recordActivity({
+      cityId: rider.cityId,
+      gridId: cell.gridId,
+      actorId: rider._id,
+      actorRole: 'delivery_partner',
+      actorName: rider.name,
+      action: 'RIDER_LOCATION_UPDATED',
+      message: `Rider ${rider.name} active in 6km² zone ${cell.gridId}`,
+      location: { lat, lng },
+    });
+
+    res.json({ user: rider, gridCell: cell });
   } catch (err) {
     next(err);
   }

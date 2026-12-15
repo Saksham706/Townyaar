@@ -14,15 +14,22 @@ const upload = multer({
 router.post(
   '/image',
   requireAuth,
-  requireRole('store_owner', 'city_manager', 'super_admin'),
+  requireRole('customer', 'store_owner', 'city_manager', 'super_admin'),
   upload.single('file'),
   async (req, res, next) => {
     try {
-      if (!env.cloudinaryCloudName || !env.cloudinaryApiKey || !env.cloudinaryApiSecret) {
-        throw new AppError('Cloudinary credentials are not configured in backend/.env', 500);
-      }
       if (!req.file) {
         throw new AppError('No image file provided', 400);
+      }
+
+      if (!env.cloudinaryCloudName || !env.cloudinaryApiKey || !env.cloudinaryApiSecret) {
+        const base64 = req.file.buffer.toString('base64');
+        const dataUrl = `data:${req.file.mimetype || 'image/jpeg'};base64,${base64}`;
+        res.status(201).json({
+          imageUrl: dataUrl,
+          publicId: `local-${Date.now()}`,
+        });
+        return;
       }
 
       cloudinary.config({

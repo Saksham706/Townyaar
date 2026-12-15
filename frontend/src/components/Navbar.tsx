@@ -6,6 +6,10 @@ import {
   Building2,
   Shield,
   ShoppingBag,
+  Volume2,
+  VolumeX,
+  Bell,
+  BellRing,
 } from 'lucide-react';
 import { getRoleHomePath, useApp } from '../context/AppContext';
 import { BrandLogo } from './BrandLogo';
@@ -41,7 +45,18 @@ const ROLE_META = {
 };
 
 export function Navbar() {
-  const { user, cities, selectedCity, setSelectedCityId } = useApp();
+  const {
+    user,
+    cities,
+    selectedCity,
+    setSelectedCityId,
+    soundEnabled,
+    toggleSound,
+    pushPermission,
+    requestPushPermission,
+    activeRingtoneAlert,
+    dismissRingtoneAlert,
+  } = useApp();
   const location = useLocation();
 
   const homePath = user ? getRoleHomePath(user.role) : '/';
@@ -50,7 +65,8 @@ export function Navbar() {
   const isAuthPage = location.pathname.endsWith('/login');
 
   return (
-    <header className="sticky top-0 z-40 min-h-[44px] flex items-center border-b border-orange-200/80 dark:border-[#D4AF37]/25 bg-[#FFF6EE]/90 dark:bg-[#0B0B0F]/92 backdrop-blur-md shadow-[0_2px_12px_rgba(255,90,0,0.08)] dark:shadow-[0_4px_16px_rgba(0,0,0,0.7)] transition-colors duration-300">
+    <>
+      <header className="sticky top-0 z-40 min-h-[44px] flex items-center border-b border-orange-200/80 dark:border-[#D4AF37]/25 bg-[#FFF6EE]/90 dark:bg-[#0B0B0F]/92 backdrop-blur-md shadow-[0_2px_12px_rgba(255,90,0,0.08)] dark:shadow-[0_4px_16px_rgba(0,0,0,0.7)] transition-colors duration-300">
       <div className="mx-auto w-full flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-1.5">
         <div className="flex items-center gap-3">
           <Link to={homePath} className="flex items-center hover:opacity-95 transition">
@@ -76,6 +92,29 @@ export function Navbar() {
         </div>
 
         <div className="flex items-center gap-2.5">
+          {user && pushPermission !== 'granted' && (
+            <button
+              type="button"
+              onClick={requestPushPermission}
+              title="Enable Web Push Notifications"
+              className="inline-flex items-center gap-1 rounded-xl border border-orange-200 dark:border-[#D4AF37]/30 px-2.5 py-1.5 text-xs font-semibold text-[#FF5A00] dark:text-[#F5C451] hover:bg-orange-50 dark:hover:bg-[#1E1E26] transition"
+            >
+              <Bell className="w-3.5 h-3.5" />
+              <span className="hidden md:inline">Enable Push</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={toggleSound}
+            title={soundEnabled ? 'Ringtone & Sound Alerts On' : 'Sound Alerts Muted'}
+            className={`inline-flex items-center gap-1 rounded-xl border px-2 py-1.5 text-xs font-semibold transition ${
+              soundEnabled
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-700/40 dark:bg-emerald-950/40 dark:text-emerald-300'
+                : 'border-slate-200 bg-slate-100 text-slate-500 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-400'
+            }`}
+          >
+            {soundEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+          </button>
           <ThemeToggle compact />
 
           {user && roleInfo && RoleIcon ? (
@@ -117,5 +156,26 @@ export function Navbar() {
         </div>
       </div>
     </header>
+      {activeRingtoneAlert && (
+        <div className="sticky top-[44px] z-40 bg-gradient-to-r from-[#FF5A00] to-amber-600 text-white px-4 py-2.5 shadow-lg">
+          <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <BellRing className="w-5 h-5 animate-bounce shrink-0" />
+              <div>
+                <p className="text-sm font-bold leading-tight">{activeRingtoneAlert.title}</p>
+                <p className="text-xs text-white/90">{activeRingtoneAlert.message}</p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={dismissRingtoneAlert}
+              className="rounded-lg bg-white text-[#FF5A00] px-3 py-1.5 text-xs font-extrabold shadow hover:bg-orange-50 transition"
+            >
+              Stop Ringtone / Acknowledge
+            </button>
+          </div>
+        </div>
+      )}
+    </>
   );
 }

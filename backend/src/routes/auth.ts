@@ -1,12 +1,15 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import jwt from 'jsonwebtoken';
+import { Types } from 'mongoose';
 import { User, UserRole } from '../models/User';
+import { StoreProduct } from '../models/StoreProduct';
 import { OtpSession } from '../models/OtpSession';
 import { env } from '../config/env';
 import { generate4DigitOtp } from '../utils/geo';
 import { AuthRequest, generateTokens, requireAuth } from '../middleware/auth';
 import { AppError } from '../middleware/errorHandler';
+import { emitUserEvent } from '../services/socket';
 
 const router = Router();
 
@@ -250,6 +253,78 @@ router.patch('/me', requireAuth, async (req: AuthRequest, res, next) => {
       'name slug'
     );
     res.json({ user });
+  } catch (err) {
+    next(err);
+  }
+});
+
+async function loadUserWishlist(userId: string) {
+  const user = await User.findById(userId).select('wishlist').lean();
+  const rawIds = (user?.wishlist || []).map((id) => String(id));
+  if (rawIds.length === 0) {
+    return { wishlistIds: [] as string[], products: [] as unknown[] };
+  }
+  const products = await StoreProduct.find({ _id: { $in: rawIds } })
+    .populate('storeId', 'name address phone location isOpen avgPrepMinutes')
+    .populate('categoryId', 'name slug')
+    .lean();
+  const validIdSet = new Set(products.map((p) => String(p._id)));
+  const wishlistIds = rawIds.filter((id) => validIdSet.has(id));
+  return { wishlistIds, products };
+}
+
+router.get('/wishlist', requireAuth, async (req: AuthRequest, res, next) => {
+  try {
+    const data = await loadUserWishlist(req.user!.id);
+    res.json(data);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/wishlist/toggle', requireAuth, async (req: AuthRequest, res, next) => {
+  try {
+    const { productId } = z.object({ productId: z.string() }).parse(req.body);
+    if (!Types.ObjectId.isValid(productId)) {
+      throw new AppError('Invalid productId', 400);
+    }
+    const user = await User.findById(req.user!.id).select('wishlist');
+    if (!user) throw new AppError('User not found', 404);
+
+    const exists = (user.wishlist || []).some((id) => String(id) === productId);
+    if (exists) {
+      await User.findByIdAndUpdate(req.user!.id, {
+        $pull: { wishlist: new Types.ObjectId(productId) },
+      });
+    } else {
+      await User.findByIdAndUpdate(req.user!.id, {
+        $addToSet: { wishlist: new Types.ObjectId(productId) },
+      });
+    }
+    const data = await loadUserWishlist(req.user!.id);
+    emitUserEvent(req.user!.id, 'wishlist:updated', data);
+    res.json({ ...data, wishlisted: !exists });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.put('/wishlist/sync', requireAuth, async (req: AuthRequest, res, next) => {
+  try {
+    const { productIds } = z
+      .object({ productIds: z.array(z.string()).max(100) })
+      .parse(req.body);
+    const validIds = productIds
+      .filter((id) => Types.ObjectId.isValid(id))
+      .map((id) => new Types.ObjectId(id));
+    if (validIds.length > 0) {
+      await User.findByIdAndUpdate(req.user!.id, {
+        $addToSet: { wishlist: { $each: validIds } },
+      });
+    }
+    const data = await loadUserWishlist(req.user!.id);
+    emitUserEvent(req.user!.id, 'wishlist:updated', data);
+    res.json(data);
   } catch (err) {
     next(err);
   }

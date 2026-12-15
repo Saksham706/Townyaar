@@ -6,8 +6,10 @@ import { Store } from '../models/Store';
 import { City } from '../models/City';
 import { MasterProduct } from '../models/MasterProduct';
 import { LedgerEntry } from '../models/LedgerEntry';
+import { ActivityLog } from '../models/ActivityLog';
 import { AuthRequest, requireAuth, requireRole } from '../middleware/auth';
 import { AppError } from '../middleware/errorHandler';
+import { buildCityGrid, getGridCell } from '../utils/geo';
 
 const router = Router();
 
@@ -492,6 +494,133 @@ router.delete('/users/:id', requireAuth, requireRole('super_admin'), async (req:
     const user = await User.findByIdAndDelete(req.params.id);
     if (!user) throw new AppError('User not found', 404);
     res.json({ deleted: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * 6km x 6km Square Grid Live Overview for Location Admins & Super Admin
+ */
+router.get('/grid-overview', requireAuth, requireRole('city_manager', 'super_admin'), async (req: AuthRequest, res, next) => {
+  try {
+    const currentUser = await User.findById(req.user!.id).lean();
+    const requestedCityId = req.query.cityId ? String(req.query.cityId) : '';
+
+    let targetCity = null;
+    if (req.user!.role === 'city_manager' && currentUser?.cityId) {
+      targetCity = await City.findById(currentUser.cityId).lean();
+    } else if (requestedCityId) {
+      targetCity = await City.findById(requestedCityId).lean();
+    } else {
+      targetCity = await City.findOne({ isActive: true }).lean();
+    }
+
+    const originLat = targetCity?.center?.lat ?? 29.0;
+    const originLng = targetCity?.center?.lng ?? 79.0;
+    const rings = Math.min(4, Math.max(1, Number(req.query.rings) || 2));
+    const gridCells = buildCityGrid(originLat, originLng, rings, originLat, originLng);
+
+    const assignedGridIds =
+      req.user!.role === 'city_manager' ? currentUser?.assignedGridIds || [] : [];
+
+    const cityFilter: Record<string, unknown> = targetCity ? { cityId: targetCity._id } : {};
+
+    const [storesRaw, ridersRaw, activeOrdersRaw, activitiesRaw] = await Promise.all([
+      Store.find(cityFilter).select('name address location deliveryRadiusKm isOpen isApproved ownerId').populate('ownerId', 'name phone').lean(),
+      User.find({ ...cityFilter, role: 'delivery_partner', isActive: true })
+        .select('name phone riderProfile cityId')
+        .lean(),
+      Order.find({
+        ...cityFilter,
+        status: { $nin: ['DELIVERED', 'CANCELLED', 'REJECTED'] },
+      })
+        .populate('customerId', 'name phone')
+        .populate('storeId', 'name address location')
+        .populate('deliveryPartnerId', 'name phone riderProfile')
+        .sort({ createdAt: -1 })
+        .limit(50)
+        .lean(),
+      ActivityLog.find(
+        assignedGridIds.length > 0
+          ? { ...cityFilter, gridId: { $in: assignedGridIds } }
+          : cityFilter
+      )
+        .sort({ createdAt: -1 })
+        .limit(60)
+        .lean(),
+    ]);
+
+    const stores = storesRaw.map((s) => {
+      const [sLng, sLat] = s.location?.coordinates || [originLng, originLat];
+      const cell = getGridCell(sLat, sLng, originLat, originLng);
+      return { ...s, lat: sLat, lng: sLng, gridId: cell.gridId };
+    });
+
+    const riders = ridersRaw.map((r) => {
+      const coords = r.riderProfile?.location?.coordinates;
+      const hasCoords = Array.isArray(coords) && coords.length === 2;
+      const rLat = hasCoords ? coords[1] : originLat;
+      const rLng = hasCoords ? coords[0] : originLng;
+      const cell = getGridCell(rLat, rLng, originLat, originLng);
+      return {
+        _id: r._id,
+        name: r.name,
+        phone: r.phone,
+        isOnline: Boolean(r.riderProfile?.isOnline),
+        vehicleType: r.riderProfile?.vehicleType || 'bike',
+        lat: rLat,
+        lng: rLng,
+        hasLiveCoords: hasCoords,
+        gridId: r.riderProfile?.gridId || cell.gridId,
+        lastLocationAt: r.riderProfile?.lastLocationAt,
+      };
+    });
+
+    const filterByGrid = (gridId?: string) =>
+      assignedGridIds.length === 0 || (gridId ? assignedGridIds.includes(gridId) : false);
+
+    res.json({
+      city: targetCity,
+      gridCells,
+      assignedGridIds,
+      stores: stores.filter((s) => filterByGrid(s.gridId)),
+      riders: riders.filter((r) => filterByGrid(r.gridId)),
+      activeOrders: activeOrdersRaw.filter((o) =>
+        filterByGrid(o.storeGridId || o.customerGridId)
+      ),
+      activities: activitiesRaw,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * Super Admin assigns 6km x 6km square grid IDs to a Location Admin (city_manager)
+ */
+router.patch('/managers/:id/grids', requireAuth, requireRole('super_admin'), async (req: AuthRequest, res, next) => {
+  try {
+    const { assignedGridIds, cityId } = z
+      .object({
+        assignedGridIds: z.array(z.string()),
+        cityId: z.string().optional(),
+      })
+      .parse(req.body);
+
+    const update: Record<string, unknown> = { assignedGridIds };
+    if (cityId) update.cityId = cityId;
+
+    const manager = await User.findOneAndUpdate(
+      { _id: req.params.id, role: 'city_manager' },
+      update,
+      { new: true }
+    )
+      .populate('cityId', 'name slug')
+      .lean();
+
+    if (!manager) throw new AppError('Location Admin (city_manager) not found', 404);
+    res.json({ manager });
   } catch (err) {
     next(err);
   }

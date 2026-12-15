@@ -22,6 +22,8 @@ export interface IStoreProduct extends Document {
   images: string[];
   variants: IProductVariant[];
   isAvailable: boolean;
+  ratingAvg: number;
+  ratingCount: number;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -48,6 +50,8 @@ const StoreProductSchema = new Schema<IStoreProduct>(
     images: { type: [String], default: [] },
     variants: { type: [ProductVariantSchema], required: true },
     isAvailable: { type: Boolean, default: true },
+    ratingAvg: { type: Number, default: 0 },
+    ratingCount: { type: Number, default: 0 },
   },
   { timestamps: true }
 );

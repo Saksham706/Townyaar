@@ -13,6 +13,8 @@ interface PortalAuthProps {
   allowSignUp: boolean;
   icon: LucideIcon;
   badgeText: string;
+  onSuccess?: () => void;
+  isModal?: boolean;
 }
 
 export function PortalAuthForm({
@@ -22,6 +24,8 @@ export function PortalAuthForm({
   allowSignUp,
   icon: Icon,
   badgeText,
+  onSuccess,
+  isModal = false,
 }: PortalAuthProps) {
   const { user, cities, selectedCity, hasSuperAdmin, loginWithTokens, platformConfig, showToast } =
     useApp();
@@ -41,10 +45,10 @@ export function PortalAuthForm({
   const [error, setError] = useState('');
 
   useEffect(() => {
-    if (user && user.role === portalRole) {
+    if (!isModal && user && user.role === portalRole) {
       navigate(getRoleHomePath(user.role), { replace: true });
     }
-  }, [user, portalRole, navigate]);
+  }, [isModal, user, portalRole, navigate]);
 
   useEffect(() => {
     if (!cityId && selectedCity?._id) {
@@ -113,7 +117,11 @@ export function PortalAuthForm({
 
       loginWithTokens(res.user, res.accessToken, res.refreshToken);
       showToast(`Signed in as ${res.user.name}`);
-      navigate(getRoleHomePath(res.user.role), { replace: true });
+      if (onSuccess) {
+        onSuccess();
+      } else {
+        navigate(getRoleHomePath(res.user.role), { replace: true });
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Invalid or expired OTP');
     } finally {
@@ -130,8 +138,8 @@ export function PortalAuthForm({
   };
 
   return (
-    <div className="mx-auto max-w-md px-4 py-12 animate-ty-enter">
-      <div className="ty-card rounded-3xl p-7 space-y-5">
+    <div className={isModal ? 'w-full' : 'mx-auto max-w-md px-4 py-12 animate-ty-enter'}>
+      <div className={isModal ? 'space-y-5' : 'ty-card rounded-3xl p-7 space-y-5'}>
         <div className="text-center space-y-3">
           <div className="mx-auto flex flex-col items-center gap-2.5">
             <BrandLogo size="lg" />

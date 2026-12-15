@@ -21,6 +21,7 @@ import orderRoutes from './routes/orders';
 import riderRoutes from './routes/riders';
 import ledgerRoutes from './routes/ledger';
 import adminRoutes from './routes/admin';
+import aiRoutes from './routes/ai';
 
 async function bootstrap() {
   await connectDB();
@@ -51,6 +52,7 @@ async function bootstrap() {
   app.use('/api/v1/riders', riderRoutes);
   app.use('/api/v1/ledger', ledgerRoutes);
   app.use('/api/v1/admin', adminRoutes);
+  app.use('/api/v1/ai', aiRoutes);
 
   app.use(errorHandler);
 

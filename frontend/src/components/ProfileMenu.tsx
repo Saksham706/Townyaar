@@ -54,9 +54,15 @@ export function ProfileMenu() {
     .toUpperCase();
 
   const roleLabel = ROLE_LABELS[user.role] || user.role;
+  const isRider = user.role === 'delivery_partner';
+  const riderOnline = user.riderProfile?.isOnline ?? false;
+  const statusOnline = isRider ? riderOnline : true;
+  const statusText = isRider ? (riderOnline ? 'Online' : 'Offline') : 'Active';
   const cityLabel =
     user.cityId && typeof user.cityId === 'object'
-      ? `${user.cityId.name}, ${user.cityId.state}`
+      ? user.cityId.state
+        ? `${user.cityId.name}, ${user.cityId.state}`
+        : user.cityId.name
       : user.role === 'super_admin'
         ? 'Global Platform (All Cities)'
         : 'Platform Account';
@@ -86,7 +92,13 @@ export function ProfileMenu() {
       >
         <span className="relative flex h-7 w-7 items-center justify-center rounded-full bg-gradient-to-br from-[#FF6A1A] to-[#FF5A00] text-[11px] font-black text-white shadow-xs dark:from-[#F5C451] dark:to-[#D4AF37] dark:text-[#09090B]">
           {initials || <UserRound className="w-3.5 h-3.5" />}
-          <span className="absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full bg-[#0C831F] dark:bg-emerald-400 ring-2 ring-white dark:ring-[#141418]" />
+          <span
+            className={`absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full ring-2 ring-white dark:ring-[#141418] ${
+              statusOnline
+                ? 'bg-[#0C831F] dark:bg-emerald-400'
+                : 'bg-slate-400 dark:bg-zinc-500'
+            }`}
+          />
         </span>
       </button>
 
@@ -111,9 +123,21 @@ export function ProfileMenu() {
                     <ShieldCheck className="w-3 h-3" />
                     {roleLabel}
                   </span>
-                  <span className="inline-flex items-center gap-1 text-[10px] font-bold text-[#0C831F] dark:text-emerald-400">
-                    <span className="h-1.5 w-1.5 rounded-full bg-[#0C831F] dark:bg-emerald-400" />
-                    Active
+                  <span
+                    className={`inline-flex items-center gap-1 text-[10px] font-bold ${
+                      statusOnline
+                        ? 'text-[#0C831F] dark:text-emerald-400'
+                        : 'text-slate-500 dark:text-zinc-400'
+                    }`}
+                  >
+                    <span
+                      className={`h-1.5 w-1.5 rounded-full ${
+                        statusOnline
+                          ? 'bg-[#0C831F] dark:bg-emerald-400'
+                          : 'bg-slate-400 dark:bg-zinc-500'
+                      }`}
+                    />
+                    {statusText}
                   </span>
                 </div>
               </div>

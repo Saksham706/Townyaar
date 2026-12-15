@@ -26,6 +26,8 @@ export interface City {
   name: string;
   slug: string;
   state: string;
+  pincode?: string;
+  address?: string;
   center: { lat: number; lng: number };
   defaultDeliveryFeePaise: number;
   freeDeliveryAbovePaise: number;
@@ -52,6 +54,9 @@ export interface RiderProfile {
   cashInHandPaise: number;
   earningsBalancePaise: number;
   totalDeliveries: number;
+  location?: { type: 'Point'; coordinates: [number, number] };
+  gridId?: string;
+  lastLocationAt?: string;
 }
 
 export interface User {
@@ -61,6 +66,7 @@ export interface User {
   email?: string;
   role: UserRole;
   cityId?: string | City;
+  assignedGridIds?: string[];
   isActive: boolean;
   riderProfile?: RiderProfile;
 }
@@ -116,6 +122,8 @@ export interface Store {
   payableBalancePaise: number;
   totalSalesPaise: number;
   distanceKm?: number | null;
+  gridId?: string;
+  sameGrid?: boolean;
   isWithinRadius?: boolean;
 }
 
@@ -142,6 +150,21 @@ export interface StoreProduct {
   images?: string[];
   variants: ProductVariant[];
   isAvailable: boolean;
+  ratingAvg?: number;
+  ratingCount?: number;
+}
+
+export interface ProductReview {
+  _id: string;
+  storeProductId: string;
+  orderId: string;
+  userId: string;
+  userName: string;
+  rating: number;
+  comment: string;
+  photos: string[];
+  verifiedPurchase: boolean;
+  createdAt: string;
 }
 
 export interface Address {
@@ -149,8 +172,13 @@ export interface Address {
   userId: string;
   cityId: string;
   label: string;
+  recipientName?: string;
+  recipientPhone?: string;
   fullAddress: string;
   landmark: string;
+  cityName?: string;
+  state?: string;
+  pincode?: string;
   location: { lat: number; lng: number };
   isDefault: boolean;
 }
@@ -208,6 +236,10 @@ export interface Order {
     lng: number;
     distanceKm: number;
   };
+  storeGridId?: string;
+  customerGridId?: string;
+  riderToStoreKm?: number;
+  totalTripKm?: number;
   statusHistory: Array<{
     status: OrderStatus;
     note: string;
@@ -230,5 +262,28 @@ export interface LedgerEntry {
   direction: 'credit' | 'debit';
   amountPaise: number;
   note: string;
+  createdAt: string;
+}
+
+export interface GridCell {
+  gridId: string;
+  row: number;
+  col: number;
+  sizeKm: number;
+  center: { lat: number; lng: number };
+  bounds: { minLat: number; maxLat: number; minLng: number; maxLng: number };
+}
+
+export interface ActivityLogItem {
+  _id: string;
+  cityId?: string;
+  gridId?: string;
+  orderId?: string;
+  storeId?: string;
+  actorRole: UserRole | 'system';
+  actorName: string;
+  action: string;
+  message: string;
+  location?: { lat: number; lng: number };
   createdAt: string;
 }

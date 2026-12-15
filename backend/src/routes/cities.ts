@@ -10,6 +10,8 @@ const router = Router();
 const citySchema = z.object({
   name: z.string().min(2).max(80),
   state: z.string().min(2).max(80).default('Uttarakhand'),
+  pincode: z.string().max(12).optional().default(''),
+  address: z.string().max(240).optional().default(''),
   center: z.object({
     lat: z.number(),
     lng: z.number(),
