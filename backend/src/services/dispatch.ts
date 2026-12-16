@@ -43,7 +43,6 @@ export async function findNearestAvailableRider(params: {
   });
 
   const eligible = onlineRiders.filter((r) => {
-    if (paymentMethod !== 'cod') return true;
     const cash = r.riderProfile?.cashInHandPaise ?? 0;
     return cash < cashLimitPaise;
   });

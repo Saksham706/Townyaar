@@ -116,6 +116,14 @@ export function StoreOwnerPanel() {
   const [invSearch, setInvSearch] = useState('');
   const [ledgerTab, setLedgerTab] = useState<'all' | 'credits' | 'payouts'>('all');
   const [ledgerSearch, setLedgerSearch] = useState('');
+  const [payoutMethod, setPayoutMethod] = useState<'upi' | 'bank_transfer'>('upi');
+  const [payoutDestination, setPayoutDestination] = useState('');
+  const [bankHolderName, setBankHolderName] = useState(user?.name || '');
+  const [bankAccountNumber, setBankAccountNumber] = useState('');
+  const [bankIfsc, setBankIfsc] = useState('');
+  const [bankName, setBankName] = useState('');
+  const [payoutAmountRupees, setPayoutAmountRupees] = useState('');
+  const [requestingPayout, setRequestingPayout] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState<boolean>(() => {
     try {
@@ -1952,6 +1960,158 @@ export function StoreOwnerPanel() {
               </div>
             </div>
           </div>
+
+          {activeStore.payableBalancePaise > 0 && (
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (payoutMethod === 'upi' && !payoutDestination.trim()) {
+                  showToast('Enter your UPI ID');
+                  return;
+                }
+                if (payoutMethod === 'bank_transfer') {
+                  if (!bankHolderName.trim() || !/^\d{9,18}$/.test(bankAccountNumber.trim())) {
+                    showToast('Enter valid Account Holder Name and 9–18 digit Account Number');
+                    return;
+                  }
+                  if (!/^[A-Z]{4}0[A-Z0-9]{6}$/.test(bankIfsc.trim().toUpperCase())) {
+                    showToast('Enter valid 11-character IFSC Code (e.g. SBIN0001234)');
+                    return;
+                  }
+                }
+                const parsedPaise = payoutAmountRupees.trim()
+                  ? Math.round(Number(payoutAmountRupees) * 100)
+                  : activeStore.payableBalancePaise;
+                if (!parsedPaise || parsedPaise <= 0) {
+                  showToast('Enter a valid payout amount');
+                  return;
+                }
+                setRequestingPayout(true);
+                try {
+                  const res = await apiFetch<{ paidPaise: number }>('/ledger/store-self-payout', {
+                    method: 'POST',
+                    body: JSON.stringify({
+                      storeId: activeStore._id,
+                      amountPaise: parsedPaise,
+                      payoutMethod,
+                      payoutDestination: payoutMethod === 'upi' ? payoutDestination.trim() : undefined,
+                      bankDetails:
+                        payoutMethod === 'bank_transfer'
+                          ? {
+                              accountHolderName: bankHolderName.trim(),
+                              accountNumber: bankAccountNumber.trim(),
+                              ifscCode: bankIfsc.trim().toUpperCase(),
+                              bankName: bankName.trim() || undefined,
+                            }
+                          : undefined,
+                    }),
+                  });
+                  showToast(`Payout of ${formatINR(res.paidPaise, currency)} processed!`);
+                  setPayoutAmountRupees('');
+                  await Promise.all([loadStores(), loadStoreData()]);
+                } catch (err) {
+                  showToast(err instanceof Error ? err.message : 'Payout failed');
+                } finally {
+                  setRequestingPayout(false);
+                }
+              }}
+              className="ty-card rounded-2xl p-4 sm:p-5 border border-emerald-200 dark:border-emerald-800/60 bg-emerald-50/40 dark:bg-emerald-950/15 space-y-3"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h4 className="text-sm font-black text-navy dark:text-amber-50 flex items-center gap-1.5">
+                    <Wallet className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                    Instant Payout Anytime
+                  </h4>
+                  <p className="text-xs text-slate-500 dark:text-zinc-400">
+                    Withdraw up to {formatINR(activeStore.payableBalancePaise, currency)} directly to your UPI or Bank Account.
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid gap-2.5 sm:grid-cols-4">
+                <select
+                  value={payoutMethod}
+                  onChange={(e) => setPayoutMethod(e.target.value as 'upi' | 'bank_transfer')}
+                  className="ty-input rounded-xl px-3 py-2 text-xs font-semibold"
+                >
+                  <option value="upi">UPI Instant</option>
+                  <option value="bank_transfer">Bank Transfer (IMPS)</option>
+                </select>
+
+                {payoutMethod === 'upi' ? (
+                  <input
+                    type="text"
+                    required
+                    value={payoutDestination}
+                    onChange={(e) => setPayoutDestination(e.target.value)}
+                    placeholder="UPI ID (e.g. store@okaxis)"
+                    className="ty-input sm:col-span-2 rounded-xl px-3 py-2 text-xs"
+                  />
+                ) : (
+                  <input
+                    type="text"
+                    required
+                    value={bankHolderName}
+                    onChange={(e) => setBankHolderName(e.target.value)}
+                    placeholder="Account Holder Name"
+                    className="ty-input sm:col-span-2 rounded-xl px-3 py-2 text-xs"
+                  />
+                )}
+
+                <div className="flex gap-2">
+                  <input
+                    type="number"
+                    min="1"
+                    step="0.01"
+                    max={(activeStore.payableBalancePaise / 100).toFixed(2)}
+                    value={payoutAmountRupees}
+                    onChange={(e) => setPayoutAmountRupees(e.target.value)}
+                    placeholder={`₹${(activeStore.payableBalancePaise / 100).toFixed(0)}`}
+                    className="ty-input w-24 rounded-xl px-2.5 py-2 text-xs"
+                  />
+                  <button
+                    type="submit"
+                    disabled={requestingPayout}
+                    className="flex-1 rounded-xl bg-emerald-600 text-white px-3 py-2 text-xs font-extrabold hover:bg-emerald-700 disabled:opacity-50 transition cursor-pointer whitespace-nowrap"
+                  >
+                    {requestingPayout ? 'Paying...' : 'Withdraw'}
+                  </button>
+                </div>
+              </div>
+
+              {payoutMethod === 'bank_transfer' && (
+                <div className="grid gap-2.5 sm:grid-cols-3 pt-0.5">
+                  <input
+                    type="text"
+                    required
+                    inputMode="numeric"
+                    maxLength={18}
+                    value={bankAccountNumber}
+                    onChange={(e) => setBankAccountNumber(e.target.value.replace(/\D/g, ''))}
+                    placeholder="Bank Account Number (9–18 digits)"
+                    className="ty-input rounded-xl px-3 py-2 text-xs"
+                  />
+                  <input
+                    type="text"
+                    required
+                    maxLength={11}
+                    value={bankIfsc}
+                    onChange={(e) => setBankIfsc(e.target.value.toUpperCase())}
+                    placeholder="IFSC Code (e.g. SBIN0001234)"
+                    className="ty-input rounded-xl px-3 py-2 text-xs uppercase font-mono"
+                  />
+                  <input
+                    type="text"
+                    value={bankName}
+                    onChange={(e) => setBankName(e.target.value)}
+                    placeholder="Bank Name (Optional, e.g. SBI)"
+                    className="ty-input rounded-xl px-3 py-2 text-xs"
+                  />
+                </div>
+              )}
+            </form>
+          )}
 
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap gap-2">

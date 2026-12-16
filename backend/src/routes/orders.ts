@@ -13,6 +13,7 @@ import { emitOrderEvent, emitUserEvent } from '../services/socket';
 import { recordOrderDeliveryLedger } from '../services/ledger';
 import { findNearestAvailableRider } from '../services/dispatch';
 import { recordActivity } from '../services/activity';
+import { createRazorpayOrder, verifyRazorpaySignature } from '../services/razorpay';
 import { env } from '../config/env';
 
 const router = Router();
@@ -199,6 +200,14 @@ router.post('/', requireAuth, async (req: AuthRequest, res, next) => {
 
     const orderNumber = `TY-${Date.now().toString().slice(-6)}-${Math.floor(100 + Math.random() * 900)}`;
 
+    const razorpayOrder =
+      data.paymentMethod === 'online'
+        ? await createRazorpayOrder(grandTotalPaise, orderNumber, {
+            storeId: String(store._id),
+            customerId: String(req.user!.id),
+          })
+        : null;
+
     const order = await Order.create({
       orderNumber,
       cityId: city._id,
@@ -217,8 +226,7 @@ router.post('/', requireAuth, async (req: AuthRequest, res, next) => {
       },
       paymentMethod: data.paymentMethod,
       paymentStatus: 'pending',
-      razorpayOrderId:
-        data.paymentMethod === 'online' ? `order_rzp_${Date.now()}` : undefined,
+      razorpayOrderId: razorpayOrder?.id,
       status: initialStatus,
       pickupOtp: generate4DigitOtp(),
       deliveryOtp: generate4DigitOtp(),
@@ -291,12 +299,8 @@ router.post('/:id/verify-payment', requireAuth, async (req: AuthRequest, res, ne
       })
       .parse(req.body);
 
-    if (env.razorpayKeySecret && razorpaySignature && order.razorpayOrderId) {
-      const expected = crypto
-        .createHmac('sha256', env.razorpayKeySecret)
-        .update(`${order.razorpayOrderId}|${razorpayPaymentId}`)
-        .digest('hex');
-      if (expected !== razorpaySignature) {
+    if (env.razorpayKeySecret && order.razorpayOrderId && !order.razorpayOrderId.startsWith('order_sandbox_')) {
+      if (!razorpaySignature || !verifyRazorpaySignature(order.razorpayOrderId, razorpayPaymentId, razorpaySignature)) {
         throw new AppError('Invalid Razorpay signature', 400);
       }
     }
@@ -468,9 +472,9 @@ router.post('/:id/assign-rider', requireAuth, requireRole('delivery_partner', 'c
     const cashLimit = city?.riderCashLimitPaise ?? 200000;
     const riderCash = rider.riderProfile?.cashInHandPaise ?? 0;
 
-    if (order.paymentMethod === 'cod' && riderCash >= cashLimit) {
+    if (riderCash >= cashLimit) {
       throw new AppError(
-        `Rider cash-in-hand (₹${(riderCash / 100).toFixed(0)}) reached city limit (₹${(cashLimit / 100).toFixed(0)}). Deposit COD cash first.`,
+        `Cash-in-hand (₹${(riderCash / 100).toFixed(0)}) reached the ₹${(cashLimit / 100).toFixed(0)} limit. Pay remaining to TownYaar first.`,
         400
       );
     }
@@ -481,14 +485,43 @@ router.post('/:id/assign-rider', requireAuth, requireRole('delivery_partner', 'c
       throw new AppError(`Cannot assign rider when order is ${order.status}`, 400);
     }
 
-    order.deliveryPartnerId = rider._id;
-    order.statusHistory.push({
-      status: order.status,
-      note: `Assigned to delivery partner ${rider.name}`,
-      actorId: req.user!.id as never,
-      at: new Date(),
-    });
-    await order.save();
+    // Atomic claim when a rider self-accepts from the queue so no other rider can accept it
+    if (req.user!.role === 'delivery_partner') {
+      const claimed = await Order.findOneAndUpdate(
+        {
+          _id: order._id,
+          deliveryPartnerId: { $exists: false },
+          status: { $in: ['ACCEPTED', 'PREPARING', 'READY_FOR_PICKUP'] },
+        },
+        {
+          $set: {
+            deliveryPartnerId: rider._id,
+            riderAcceptedAt: new Date(),
+          },
+          $push: {
+            statusHistory: {
+              status: order.status,
+              note: `Accepted by delivery partner ${rider.name}`,
+              actorId: req.user!.id as never,
+              at: new Date(),
+            },
+          },
+        },
+        { new: true }
+      );
+      if (!claimed) {
+        throw new AppError('Order was already accepted by another rider', 409);
+      }
+    } else {
+      order.deliveryPartnerId = rider._id;
+      order.statusHistory.push({
+        status: order.status,
+        note: `Assigned to delivery partner ${rider.name}`,
+        actorId: req.user!.id as never,
+        at: new Date(),
+      });
+      await order.save();
+    }
 
     const populated = await Order.findById(order._id)
       .populate('storeId', 'name address phone location')
@@ -508,6 +541,59 @@ router.post('/:id/assign-rider', requireAuth, requireRole('delivery_partner', 'c
 });
 
 /**
+ * Auto-assigned rider explicitly accepts the order before proceeding to pickup
+ */
+router.post('/:id/rider-accept', requireAuth, requireRole('delivery_partner'), async (req: AuthRequest, res, next) => {
+  try {
+    const order = await Order.findById(req.params.id);
+    if (!order) throw new AppError('Order not found', 404);
+    if (String(order.deliveryPartnerId) !== req.user!.id) {
+      throw new AppError('Order is not assigned to you', 403);
+    }
+
+    const rider = await User.findById(req.user!.id);
+    if (!rider || !rider.riderProfile?.isOnline) {
+      throw new AppError('You are OFFLINE. Go ONLINE to accept orders.', 400);
+    }
+
+    const city = await City.findById(order.cityId);
+    const cashLimit = city?.riderCashLimitPaise ?? 200000;
+    const riderCash = rider.riderProfile?.cashInHandPaise ?? 0;
+    if (riderCash >= cashLimit) {
+      throw new AppError(
+        `Cash-in-hand (₹${(riderCash / 100).toFixed(0)}) reached ₹${(cashLimit / 100).toFixed(0)} limit. Pay remaining to TownYaar first.`,
+        400
+      );
+    }
+
+    if (!order.riderAcceptedAt) {
+      order.riderAcceptedAt = new Date();
+      order.statusHistory.push({
+        status: order.status,
+        note: `Rider ${rider.name} accepted order and is heading to store`,
+        actorId: req.user!.id as never,
+        at: new Date(),
+      });
+      await order.save();
+    }
+
+    const populated = await Order.findById(order._id)
+      .populate('storeId', 'name address phone location')
+      .populate('customerId', 'name phone')
+      .populate('deliveryPartnerId', 'name phone riderProfile')
+      .populate('cityId', 'name slug')
+      .lean();
+
+    if (populated) {
+      emitOrderEvent('order:updated', populated as never);
+    }
+    res.json({ order: populated });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
  * Rider verifies Pickup OTP at the store -> OUT_FOR_DELIVERY
  */
 router.post('/:id/pickup', requireAuth, requireRole('delivery_partner', 'city_manager', 'super_admin'), async (req: AuthRequest, res, next) => {
@@ -518,6 +604,9 @@ router.post('/:id/pickup', requireAuth, requireRole('delivery_partner', 'city_ma
 
     if (req.user!.role === 'delivery_partner' && String(order.deliveryPartnerId) !== req.user!.id) {
       throw new AppError('Order is not assigned to you', 403);
+    }
+    if (req.user!.role === 'delivery_partner' && !order.riderAcceptedAt) {
+      throw new AppError('Accept the order first before verifying Pickup OTP', 400);
     }
     if (order.pickupOtp !== pickupOtp) {
       throw new AppError('Incorrect Pickup OTP', 400);

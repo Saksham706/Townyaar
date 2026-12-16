@@ -94,10 +94,7 @@ router.post('/send-otp', async (req, res, next) => {
           );
         }
       } else if (portalRole && existingUser.role !== portalRole) {
-        throw new AppError(
-          `This mobile number is registered as ${ROLE_LABEL[existingUser.role]}, not ${ROLE_LABEL[portalRole]}.`,
-          403
-        );
+        throw new AppError('Invalid credentials', 403);
       }
     }
 

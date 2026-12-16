@@ -61,6 +61,7 @@ export interface IOrder extends Document {
   customerGridId?: string;
   riderToStoreKm?: number;
   totalTripKm?: number;
+  riderAcceptedAt?: Date;
   statusHistory: Array<{
     status: OrderStatus;
     note: string;
@@ -153,6 +154,7 @@ const OrderSchema = new Schema<IOrder>(
     customerGridId: { type: String, index: true },
     riderToStoreKm: { type: Number },
     totalTripKm: { type: Number },
+    riderAcceptedAt: { type: Date },
     statusHistory: [
       {
         status: { type: String, required: true },

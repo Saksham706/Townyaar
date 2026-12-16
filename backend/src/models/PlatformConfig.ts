@@ -17,7 +17,7 @@ const PlatformConfigSchema = new Schema<IPlatformConfig>(
     key: { type: String, required: true, unique: true, default: 'global' },
     brandName: { type: String, default: 'TownYaar' },
     tagline: { type: String, default: 'Your Town. Your People. Your App.' },
-    upiId: { type: String, default: '' },
+    upiId: { type: String, default: 'townyaar@upi' },
     upiMerchantName: { type: String, default: 'TownYaar' },
     supportPhone: { type: String, default: '' },
     supportEmail: { type: String, default: '' },

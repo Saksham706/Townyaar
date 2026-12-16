@@ -647,7 +647,7 @@ export function CheckoutPage({
                   label: 'Doorstep UPI',
                   sub: 'GPay / PhonePe / QR',
                   icon: QrCode,
-                  enabled: Boolean(platformConfig?.upiId),
+                  enabled: true,
                 },
                 {
                   id: 'online' as const,

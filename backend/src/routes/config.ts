@@ -21,8 +21,8 @@ router.get('/public', async (_req, res, next) => {
       config: {
         brandName: config.brandName,
         tagline: config.tagline,
-        upiId: config.upiId,
-        upiMerchantName: config.upiMerchantName,
+        upiId: config.upiId || 'townyaar@upi',
+        upiMerchantName: config.upiMerchantName || 'TownYaar',
         supportPhone: config.supportPhone,
         supportEmail: config.supportEmail,
         defaultCurrencySymbol: config.defaultCurrencySymbol,

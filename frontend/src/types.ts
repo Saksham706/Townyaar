@@ -240,6 +240,7 @@ export interface Order {
   customerGridId?: string;
   riderToStoreKm?: number;
   totalTripKm?: number;
+  riderAcceptedAt?: string;
   statusHistory: Array<{
     status: OrderStatus;
     note: string;

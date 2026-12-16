@@ -47,6 +47,7 @@ import {
   lookupIndianPincode,
   reverseGeocodeCoords,
 } from '../../utils/locationApi';
+import { openRazorpayModal } from '../../utils/razorpayCheckout';
 
 function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
   const toRad = (deg: number) => (deg * Math.PI) / 180;
@@ -801,12 +802,36 @@ export function CustomerPanel() {
         }),
       });
 
+      let finalOrder = res.order;
+      if (paymentMethod === 'online' && res.order.razorpayOrderId && integrations?.razorpayKeyId) {
+        const rzpResp = await openRazorpayModal({
+          keyId: integrations.razorpayKeyId,
+          orderId: res.order.razorpayOrderId,
+          amountPaise: res.order.pricing.grandTotalPaise,
+          name: 'TownYaar',
+          description: `Order ${res.order.orderNumber}`,
+          prefill: {
+            name: user.name,
+            contact: user.phone,
+            email: user.email,
+          },
+        });
+        const verified = await apiFetch<{ order: Order }>(`/orders/${res.order._id}/verify-payment`, {
+          method: 'POST',
+          body: JSON.stringify({
+            razorpayPaymentId: rzpResp.razorpay_payment_id,
+            razorpaySignature: rzpResp.razorpay_signature,
+          }),
+        });
+        finalOrder = verified.order;
+      }
+
       clearCart();
       setCustomNote('');
       setCartOpen(false);
-      setOrders((prev) => [res.order, ...prev]);
+      setOrders((prev) => [finalOrder, ...prev]);
       setView('orders');
-      showToast(`Order ${res.order.orderNumber} placed!`);
+      showToast(`Order ${finalOrder.orderNumber} placed!`);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Checkout failed');
     } finally {
