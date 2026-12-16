@@ -11,7 +11,6 @@ frontend/dist/
 
 # Environment variables & secrets
 !.env
-.env
 backend/.env
 backend/.env.*
 !backend/.env.example
