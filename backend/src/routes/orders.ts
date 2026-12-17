@@ -114,6 +114,44 @@ router.get('/:id', requireAuth, async (req: AuthRequest, res, next) => {
       .lean();
 
     if (!order) throw new AppError('Order not found', 404);
+
+    const role = req.user!.role;
+    const uid = req.user!.id;
+    let authorized = role === 'super_admin';
+    if (!authorized && role === 'city_manager') {
+      const orderCityId =
+        order.cityId && typeof order.cityId === 'object' && '_id' in order.cityId
+          ? String((order.cityId as { _id: unknown })._id)
+          : String(order.cityId);
+      authorized = !req.user!.cityId || req.user!.cityId === orderCityId;
+    }
+    if (!authorized && order.customerId) {
+      const custId =
+        typeof order.customerId === 'object' && '_id' in order.customerId
+          ? String((order.customerId as { _id: unknown })._id)
+          : String(order.customerId);
+      if (custId === uid) authorized = true;
+    }
+    if (!authorized && order.deliveryPartnerId) {
+      const riderId =
+        typeof order.deliveryPartnerId === 'object' && '_id' in order.deliveryPartnerId
+          ? String((order.deliveryPartnerId as { _id: unknown })._id)
+          : String(order.deliveryPartnerId);
+      if (riderId === uid) authorized = true;
+    }
+    if (!authorized && role === 'store_owner') {
+      const storeId =
+        order.storeId && typeof order.storeId === 'object' && '_id' in order.storeId
+          ? String((order.storeId as { _id: unknown })._id)
+          : String(order.storeId);
+      const store = await Store.findById(storeId).select('ownerId').lean();
+      if (store && String(store.ownerId) === uid) authorized = true;
+    }
+
+    if (!authorized) {
+      throw new AppError('Unauthorized to view this order', 403);
+    }
+
     res.json({ order });
   } catch (err) {
     next(err);
@@ -291,6 +329,9 @@ router.post('/:id/verify-payment', requireAuth, async (req: AuthRequest, res, ne
     if (order.paymentMethod !== 'online') {
       throw new AppError('Order is not an online payment order', 400);
     }
+    if (order.status !== 'PENDING_PAYMENT') {
+      throw new AppError('Order payment has already been processed', 400);
+    }
 
     const { razorpayPaymentId, razorpaySignature } = z
       .object({
@@ -299,10 +340,18 @@ router.post('/:id/verify-payment', requireAuth, async (req: AuthRequest, res, ne
       })
       .parse(req.body);
 
-    if (env.razorpayKeySecret && order.razorpayOrderId && !order.razorpayOrderId.startsWith('order_sandbox_')) {
-      if (!razorpaySignature || !verifyRazorpaySignature(order.razorpayOrderId, razorpayPaymentId, razorpaySignature)) {
+    const isLiveRazorpay = Boolean(env.razorpayKeyId && env.razorpayKeySecret);
+    if (isLiveRazorpay) {
+      if (
+        !order.razorpayOrderId ||
+        order.razorpayOrderId.startsWith('order_sandbox_') ||
+        !razorpaySignature ||
+        !verifyRazorpaySignature(order.razorpayOrderId, razorpayPaymentId, razorpaySignature)
+      ) {
         throw new AppError('Invalid Razorpay signature', 400);
       }
+    } else if (env.isProduction) {
+      throw new AppError('Online payment gateway is not configured for production', 503);
     }
 
     order.paymentStatus = 'paid';

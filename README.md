@@ -23,6 +23,14 @@
 
 ---
 
+## Preview
+
+<p align="center">
+  <img alt="TownYaar Customer Storefront" src="docs/assets/storefront-preview.jpg" width="900" />
+</p>
+
+---
+
 ## Key Highlights
 
 - **5 Role-Based Portals**: Dedicated workflows for Customers, Store Owners, Delivery Partners, City Admins, and Super Admins.
@@ -73,7 +81,7 @@ Every order calculates and locks pricing server-side in integer **paise** (`POST
 ## Tech Stack
 
 - **Frontend**: React 19, TypeScript, Vite 6, Tailwind CSS v4, React Router 7, Lucide React, Leaflet, Socket.IO Client
-- **Backend**: Node.js, Express 4, TypeScript, Mongoose 8 (MongoDB), Zod, Socket.IO, JWT Auth, Multer, Cloudinary, `csv-parse`, Helmet
+- **Backend**: Node.js, Express 4, TypeScript, Mongoose 8 (MongoDB), Zod, Socket.IO, JWT Auth, Multer, Cloudinary, `csv-parse`, Helmet, `express-rate-limit`
 
 ---
 
@@ -83,13 +91,13 @@ Every order calculates and locks pricing server-side in integer **paise** (`POST
 townyaar/
 ├── backend/
 │   ├── src/
-│   │   ├── config/          # DB connection & environment config
-│   │   ├── middleware/      # JWT auth, role guards, error handler
-│   │   ├── models/          # Mongoose schemas (City, Store, Order, LedgerEntry, etc.)
+│   │   ├── config/          # DB connection & environment validation
+│   │   ├── middleware/      # JWT auth, role guards, rate limiters, sanitization, error handler
+│   │   ├── models/          # Mongoose schemas (City, Store, Order, LedgerEntry, OtpSession, etc.)
 │   │   ├── routes/          # Express REST API routes (/api/v1/*)
 │   │   ├── scripts/         # Seed scripts (seed.ts, seedCatalog.ts)
-│   │   ├── services/        # Socket.IO emitter & Ledger accounting service
-│   │   └── utils/           # Geo distance & OTP helpers
+│   │   ├── services/        # Socket.IO auth/emitter, Ledger, Dispatch, Razorpay, TextBee SMS
+│   │   └── utils/           # Geo distance, 6km grid, CSPRNG OTP & regex helpers
 │   └── package.json
 ├── frontend/
 │   ├── public/              # Brand logos (light & dark) & web manifest
@@ -102,7 +110,9 @@ townyaar/
 ├── docs/
 │   ├── PRD.md
 │   ├── ROADMAP.md
-│   └── ARCHITECTURE.md
+│   ├── ARCHITECTURE.md
+│   ├── SECURITY.md
+│   └── DEPLOYMENT.md
 └── package.json             # Root monorepo dev & build scripts
 ```
 
@@ -126,13 +136,17 @@ JWT_REFRESH_SECRET=your_jwt_refresh_secret
 CLIENT_ORIGIN=http://localhost:5173
 OTP_DEV_ECHO=true
 
-# Optional Integrations
+# Optional Integrations (SMS OTP, Payments, Storage, AI)
+TEXTBEE_API_KEY=
+TEXTBEE_DEVICE_ID=
 RAZORPAY_KEY_ID=
 RAZORPAY_KEY_SECRET=
 RAZORPAY_WEBHOOK_SECRET=
 CLOUDINARY_CLOUD_NAME=
 CLOUDINARY_API_KEY=
 CLOUDINARY_API_SECRET=
+GEMINI_API_KEY=
+OPENAI_API_KEY=
 ```
 
 ### 3. Install Dependencies
@@ -168,3 +182,5 @@ npm run build
 - [Product Requirements Document (PRD)](docs/PRD.md)
 - [Execution Roadmap](docs/ROADMAP.md)
 - [Technical Architecture](docs/ARCHITECTURE.md)
+- [Security Architecture & Controls](docs/SECURITY.md)
+- [Production Deployment Guide](docs/DEPLOYMENT.md)

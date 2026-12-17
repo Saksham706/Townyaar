@@ -1,27 +1,141 @@
 import { Server as HttpServer } from 'http';
-import { Server as SocketServer } from 'socket.io';
+import { Server as SocketServer, Socket } from 'socket.io';
+import { Types } from 'mongoose';
 import { env } from '../config/env';
+import { verifyAccessTokenAndLoadUser } from '../middleware/auth';
+import { Store } from '../models/Store';
+import { Order } from '../models/Order';
+import { UserRole } from '../models/User';
 
 let io: SocketServer | null = null;
+
+interface SocketUser {
+  id: string;
+  phone: string;
+  name: string;
+  role: UserRole;
+  cityId?: string;
+  assignedGridIds?: string[];
+}
+
+async function canJoinRoom(user: SocketUser | undefined, room: string): Promise<boolean> {
+  if (typeof room !== 'string' || !room || room.length > 100) return false;
+
+  // Public city-level catalog & store status updates
+  if (room.startsWith('city:')) {
+    const cityId = room.slice(5);
+    return Types.ObjectId.isValid(cityId);
+  }
+
+  if (!user) return false;
+
+  if (room === 'admin') {
+    return user.role === 'super_admin' || user.role === 'city_manager';
+  }
+
+  if (room.startsWith('user:')) {
+    return room.slice(5) === user.id;
+  }
+
+  if (room.startsWith('rider:')) {
+    return (
+      (user.role === 'delivery_partner' && room.slice(6) === user.id) ||
+      user.role === 'super_admin' ||
+      user.role === 'city_manager'
+    );
+  }
+
+  if (room.startsWith('grid:')) {
+    if (user.role === 'super_admin') return true;
+    if (user.role === 'city_manager') {
+      const gridId = room.slice(5);
+      return !user.assignedGridIds?.length || user.assignedGridIds.includes(gridId);
+    }
+    return false;
+  }
+
+  if (room.startsWith('store:')) {
+    const storeId = room.slice(6);
+    if (!Types.ObjectId.isValid(storeId)) return false;
+    if (user.role === 'super_admin') return true;
+    const store = await Store.findById(storeId).select('ownerId cityId').lean();
+    if (!store) return false;
+    if (user.role === 'store_owner') return String(store.ownerId) === user.id;
+    if (user.role === 'city_manager') return !user.cityId || String(store.cityId) === user.cityId;
+    return false;
+  }
+
+  if (room.startsWith('order:')) {
+    const orderId = room.slice(6);
+    if (!Types.ObjectId.isValid(orderId)) return false;
+    if (user.role === 'super_admin') return true;
+    const order = await Order.findById(orderId)
+      .select('customerId deliveryPartnerId storeId cityId')
+      .lean();
+    if (!order) return false;
+    if (String(order.customerId) === user.id) return true;
+    if (order.deliveryPartnerId && String(order.deliveryPartnerId) === user.id) return true;
+    if (user.role === 'city_manager') return !user.cityId || String(order.cityId) === user.cityId;
+    if (user.role === 'store_owner') {
+      const store = await Store.findById(order.storeId).select('ownerId').lean();
+      return Boolean(store && String(store.ownerId) === user.id);
+    }
+    return false;
+  }
+
+  return false;
+}
 
 export function initSocket(server: HttpServer): SocketServer {
   io = new SocketServer(server, {
     cors: {
-      origin: env.clientOrigin,
+      origin: env.allowedOrigins,
       methods: ['GET', 'POST'],
       credentials: true,
     },
   });
 
+  io.use(async (socket: Socket, next) => {
+    try {
+      const authToken =
+        (socket.handshake.auth?.token as string | undefined) ||
+        (socket.handshake.headers.authorization?.startsWith('Bearer ')
+          ? socket.handshake.headers.authorization.slice(7)
+          : undefined);
+
+      if (authToken) {
+        socket.data.user = await verifyAccessTokenAndLoadUser(authToken);
+      }
+      next();
+    } catch {
+      // Allow connection as guest (only city:* rooms permitted) if token is expired/invalid,
+      // rather than crashing the socket handshake loop.
+      socket.data.user = undefined;
+      next();
+    }
+  });
+
   io.on('connection', (socket) => {
-    socket.on('join', (rooms: string | string[]) => {
+    socket.on('join', async (rooms: string | string[]) => {
       const list = Array.isArray(rooms) ? rooms : [rooms];
-      list.filter(Boolean).forEach((room) => socket.join(room));
+      const limited = list.filter((r): r is string => typeof r === 'string' && Boolean(r)).slice(0, 20);
+      for (const room of limited) {
+        try {
+          if (await canJoinRoom(socket.data.user as SocketUser | undefined, room)) {
+            socket.join(room);
+          }
+        } catch {
+          // ignore invalid room join attempts
+        }
+      }
     });
 
     socket.on('leave', (rooms: string | string[]) => {
       const list = Array.isArray(rooms) ? rooms : [rooms];
-      list.filter(Boolean).forEach((room) => socket.leave(room));
+      list
+        .filter((r): r is string => typeof r === 'string' && Boolean(r))
+        .slice(0, 20)
+        .forEach((room) => socket.leave(room));
     });
   });
 

@@ -30,6 +30,7 @@ export interface IUser extends Document {
   cityId?: Types.ObjectId;
   assignedGridIds?: string[];
   isActive: boolean;
+  tokenVersion: number;
   wishlist?: Types.ObjectId[];
   riderProfile?: IRiderProfile;
   createdAt: Date;
@@ -79,6 +80,7 @@ const UserSchema = new Schema<IUser>(
     cityId: { type: Schema.Types.ObjectId, ref: 'City', index: true },
     assignedGridIds: [{ type: String }],
     isActive: { type: Boolean, default: true },
+    tokenVersion: { type: Number, default: 0 },
     wishlist: [{ type: Schema.Types.ObjectId, ref: 'StoreProduct' }],
     riderProfile: { type: RiderProfileSchema },
   },

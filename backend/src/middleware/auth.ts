@@ -10,7 +10,18 @@ export interface AuthRequest extends Request {
     name: string;
     role: UserRole;
     cityId?: string;
+    assignedGridIds?: string[];
   };
+}
+
+export interface AccessTokenPayload {
+  id: string;
+  phone: string;
+  name: string;
+  role: UserRole;
+  cityId?: string;
+  tokenVersion?: number;
+  tokenType?: 'access' | 'refresh';
 }
 
 export function generateTokens(payload: {
@@ -19,10 +30,42 @@ export function generateTokens(payload: {
   name: string;
   role: UserRole;
   cityId?: string;
+  tokenVersion?: number;
 }) {
-  const accessToken = jwt.sign(payload, env.jwtSecret, { expiresIn: '2h' });
-  const refreshToken = jwt.sign({ id: payload.id }, env.jwtRefreshSecret, { expiresIn: '30d' });
+  const tokenVersion = payload.tokenVersion ?? 0;
+  const accessToken = jwt.sign(
+    { ...payload, tokenVersion, tokenType: 'access' },
+    env.jwtSecret,
+    { expiresIn: '2h' }
+  );
+  const refreshToken = jwt.sign(
+    { id: payload.id, tokenVersion, tokenType: 'refresh' },
+    env.jwtRefreshSecret,
+    { expiresIn: '30d' }
+  );
   return { accessToken, refreshToken };
+}
+
+export async function verifyAccessTokenAndLoadUser(token: string) {
+  const decoded = jwt.verify(token, env.jwtSecret) as AccessTokenPayload;
+  if (decoded.tokenType && decoded.tokenType !== 'access') {
+    throw new Error('Invalid token type');
+  }
+  const user = await User.findById(decoded.id).lean();
+  if (!user || !user.isActive) {
+    throw new Error('Account inactive or not found');
+  }
+  if ((decoded.tokenVersion ?? 0) !== (user.tokenVersion ?? 0)) {
+    throw new Error('Token revoked');
+  }
+  return {
+    id: String(user._id),
+    phone: user.phone,
+    name: user.name,
+    role: user.role,
+    cityId: user.cityId ? String(user.cityId) : undefined,
+    assignedGridIds: user.assignedGridIds || [],
+  };
 }
 
 export async function requireAuth(
@@ -38,21 +81,7 @@ export async function requireAuth(
     }
 
     const token = header.slice(7);
-    const decoded = jwt.verify(token, env.jwtSecret) as { id: string };
-    const user = await User.findById(decoded.id).lean();
-
-    if (!user || !user.isActive) {
-      res.status(401).json({ error: 'Account inactive or not found' });
-      return;
-    }
-
-    req.user = {
-      id: String(user._id),
-      phone: user.phone,
-      name: user.name,
-      role: user.role,
-      cityId: user.cityId ? String(user.cityId) : undefined,
-    };
+    req.user = await verifyAccessTokenAndLoadUser(token);
     next();
   } catch {
     res.status(401).json({ error: 'Invalid or expired token' });

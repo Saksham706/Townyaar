@@ -113,12 +113,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     () => localStorage.getItem('ty_city_id') || ''
   );
   const [cartStore, setCartStore] = useState<Store | null>(() => {
-    const raw = localStorage.getItem('ty_cart_store');
-    return raw ? JSON.parse(raw) : null;
+    try {
+      const raw = localStorage.getItem('ty_cart_store');
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      localStorage.removeItem('ty_cart_store');
+      return null;
+    }
   });
   const [cartItems, setCartItems] = useState<CartItem[]>(() => {
-    const raw = localStorage.getItem('ty_cart_items');
-    return raw ? JSON.parse(raw) : [];
+    try {
+      const raw = localStorage.getItem('ty_cart_items');
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      localStorage.removeItem('ty_cart_items');
+      return [];
+    }
   });
   const [socket, setSocket] = useState<Socket | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -256,9 +267,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     // Defer socket creation by one tick so React StrictMode's immediate
     // mount -> unmount -> remount cycle in dev cancels the first timer
     // instead of aborting an in-flight WebSocket handshake.
+    // Reconnects whenever user?._id changes so socket.handshake.auth.token stays in sync.
     const timer = window.setTimeout(() => {
+      const token = getToken();
       activeSocket = io(import.meta.env.VITE_SOCKET_URL || '/', {
         transports: ['polling', 'websocket'],
+        auth: token ? { token } : undefined,
       });
       setSocket(activeSocket);
     }, 0);
@@ -269,7 +283,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         activeSocket.disconnect();
       }
     };
-  }, []);
+  }, [user?._id]);
 
   useEffect(() => {
     if (!socket) return;
@@ -374,6 +388,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   };
 
   const logout = () => {
+    if (getToken()) {
+      apiFetch('/auth/logout', { method: 'POST' }).catch(() => {});
+    }
     clearTokens();
     setUser(null);
     showToast('Logged out');

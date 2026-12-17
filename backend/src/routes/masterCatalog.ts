@@ -5,6 +5,7 @@ import { MasterProduct } from '../models/MasterProduct';
 import { Category } from '../models/Category';
 import { requireAuth, requireRole } from '../middleware/auth';
 import { AppError } from '../middleware/errorHandler';
+import { escapeRegex } from '../utils/geo';
 
 const router = Router();
 
@@ -37,7 +38,7 @@ router.get('/', async (req, res, next) => {
     if (categoryId) filter.categoryId = categoryId;
     if (barcode) filter.barcode = String(barcode).trim();
     if (search) {
-      const rx = new RegExp(String(search).trim(), 'i');
+      const rx = new RegExp(escapeRegex(String(search).trim().slice(0, 80)), 'i');
       filter.$or = [{ name: rx }, { brand: rx }, { barcode: rx }, { tags: rx }];
     }
 
