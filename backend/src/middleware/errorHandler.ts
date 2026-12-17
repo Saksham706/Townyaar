@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import { ZodError } from 'zod';
+import { env } from '../config/env';
 
 export class AppError extends Error {
   statusCode: number;
@@ -26,7 +27,30 @@ export function errorHandler(
     });
     return;
   }
+
+  const errObj = err as { name?: string; code?: number; message?: string };
+
+  if (errObj?.name === 'CastError') {
+    res.status(400).json({ error: 'Invalid identifier format' });
+    return;
+  }
+
+  if (errObj?.code === 11000) {
+    res.status(409).json({ error: 'Duplicate record already exists' });
+    return;
+  }
+
+  if (errObj?.name === 'MulterError') {
+    res.status(400).json({ error: errObj.message || 'File upload error' });
+    return;
+  }
+
   console.error('[API Error]', err);
-  const message = err instanceof Error ? err.message : 'Internal server error';
+  const message =
+    env.isProduction
+      ? 'Internal server error'
+      : err instanceof Error
+        ? err.message
+        : 'Internal server error';
   res.status(500).json({ error: message });
 }

@@ -19,8 +19,16 @@ router.get('/', requireAuth, async (req: AuthRequest, res, next) => {
 
     if (req.user!.role === 'store_owner') {
       const owned = await Store.find({ ownerId: req.user!.id }).select('_id').lean();
+      const ownedIds = owned.map((s) => String(s._id));
       filter.entityType = 'store';
-      filter.entityId = entityId || { $in: owned.map((s) => s._id) };
+      if (entityId) {
+        if (!ownedIds.includes(String(entityId))) {
+          throw new AppError('Unauthorized to view ledger for this store', 403);
+        }
+        filter.entityId = entityId;
+      } else {
+        filter.entityId = { $in: owned.map((s) => s._id) };
+      }
     } else if (req.user!.role === 'delivery_partner') {
       filter.entityType = 'rider';
       filter.entityId = req.user!.id;
@@ -74,6 +82,15 @@ router.post('/rider-deposit', requireAuth, requireRole('city_manager', 'super_ad
       throw new AppError('Rider belongs to another city', 403);
     }
 
+    if (
+      req.user!.role === 'city_manager' &&
+      req.user!.cityId &&
+      rider.cityId &&
+      req.user!.cityId !== String(rider.cityId)
+    ) {
+      throw new AppError('Rider belongs to another city', 403);
+    }
+
     const settleAmount = Math.min(amountPaise, rider.riderProfile.cashInHandPaise);
     if (settleAmount <= 0) throw new AppError('Rider has zero cash-in-hand to settle', 400);
 
@@ -116,6 +133,15 @@ router.post('/rider-payout', requireAuth, requireRole('city_manager', 'super_adm
 
     const rider = await User.findOne({ _id: riderId, role: 'delivery_partner' });
     if (!rider || !rider.riderProfile) throw new AppError('Delivery partner not found', 404);
+
+    if (
+      req.user!.role === 'city_manager' &&
+      req.user!.cityId &&
+      rider.cityId &&
+      req.user!.cityId !== String(rider.cityId)
+    ) {
+      throw new AppError('Rider belongs to another city', 403);
+    }
 
     const settleAmount = Math.min(amountPaise, rider.riderProfile.earningsBalancePaise);
     if (settleAmount <= 0) throw new AppError('Rider has zero earnings balance', 400);

@@ -10,6 +10,7 @@ import { User } from '../models/User';
 import { AuthRequest, requireAuth, requireRole } from '../middleware/auth';
 import { AppError } from '../middleware/errorHandler';
 import { emitCityEvent } from '../services/socket';
+import { escapeRegex } from '../utils/geo';
 
 const router = Router();
 
@@ -37,7 +38,7 @@ router.get('/', async (req, res, next) => {
     if (cityId) filter.cityId = cityId;
     if (availableOnly === 'true') filter.isAvailable = true;
     if (search) {
-      const rx = new RegExp(String(search).trim(), 'i');
+      const rx = new RegExp(escapeRegex(String(search).trim().slice(0, 80)), 'i');
       filter.$or = [{ name: rx }, { brand: rx }, { barcode: rx }];
     }
 

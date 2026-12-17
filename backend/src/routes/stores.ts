@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { buildDefaultWeeklySchedule, Store, WEEK_DAYS } from '../models/Store';
 import { AuthRequest, requireAuth, requireRole } from '../middleware/auth';
-import { getGridCell, haversineDistanceKm, slugify } from '../utils/geo';
+import { escapeRegex, getGridCell, haversineDistanceKm, slugify } from '../utils/geo';
 import { AppError } from '../middleware/errorHandler';
 import { emitCityEvent } from '../services/socket';
 
@@ -46,7 +46,7 @@ router.get('/', async (req, res, next) => {
     if (categoryId) filter.categoryId = categoryId;
     if (includeUnapproved !== 'true') filter.isApproved = true;
     if (search) {
-      const rx = new RegExp(String(search).trim(), 'i');
+      const rx = new RegExp(escapeRegex(String(search).trim().slice(0, 80)), 'i');
       filter.$or = [{ name: rx }, { description: rx }, { address: rx }];
     }
 

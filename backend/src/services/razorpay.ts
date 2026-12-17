@@ -45,6 +45,7 @@ export async function createRazorpayOrder(
       receipt: receipt.slice(0, 40),
       notes,
     }),
+    signal: AbortSignal.timeout(15000),
   });
 
   if (!res.ok) {
@@ -69,10 +70,13 @@ export function verifyRazorpaySignature(
   razorpayPaymentId: string,
   razorpaySignature: string
 ): boolean {
-  if (!env.razorpayKeySecret) return false;
+  if (!env.razorpayKeySecret || !razorpaySignature) return false;
   const expected = crypto
     .createHmac('sha256', env.razorpayKeySecret)
     .update(`${razorpayOrderId}|${razorpayPaymentId}`)
     .digest('hex');
-  return expected === razorpaySignature;
+  const expectedBuf = Buffer.from(expected, 'utf8');
+  const actualBuf = Buffer.from(razorpaySignature, 'utf8');
+  if (expectedBuf.length !== actualBuf.length) return false;
+  return crypto.timingSafeEqual(expectedBuf, actualBuf);
 }

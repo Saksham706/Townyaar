@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import crypto from 'crypto';
 import { z } from 'zod';
 import jwt from 'jsonwebtoken';
 import { Types } from 'mongoose';
@@ -9,7 +10,9 @@ import { env } from '../config/env';
 import { generate4DigitOtp } from '../utils/geo';
 import { AuthRequest, generateTokens, requireAuth } from '../middleware/auth';
 import { AppError } from '../middleware/errorHandler';
+import { authOtpLimiter } from '../middleware/security';
 import { emitUserEvent } from '../services/socket';
+import { sendOtpSms } from '../services/sms';
 
 const router = Router();
 
@@ -52,7 +55,7 @@ const ROLE_LABEL: Record<UserRole, string> = {
   super_admin: 'Super Admin',
 };
 
-router.post('/send-otp', async (req, res, next) => {
+router.post('/send-otp', authOtpLimiter, async (req, res, next) => {
   try {
     const { phone, portalRole, mode } = sendOtpSchema.parse(req.body);
     const [existingUser, superAdminCount] = await Promise.all([
@@ -102,30 +105,56 @@ router.post('/send-otp', async (req, res, next) => {
     const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
 
     await OtpSession.deleteMany({ phone });
-    await OtpSession.create({ phone, otp, expiresAt });
+    await OtpSession.create({ phone, otp, attempts: 0, expiresAt });
 
-    console.log(`[OTP] Phone ${phone} (${portalRole || 'any'}:${mode}) => ${otp}`);
+    let smsSent = false;
+    try {
+      smsSent = await sendOtpSms(phone, otp);
+    } catch (smsErr) {
+      await OtpSession.deleteMany({ phone });
+      throw smsErr;
+    }
+
+    if (!env.isProduction && !smsSent) {
+      console.log(`[OTP] Phone ${phone} (${portalRole || 'any'}:${mode}) => ${otp}`);
+    }
 
     res.json({
-      message: 'OTP sent successfully',
+      message: smsSent ? 'OTP sent to your mobile number' : 'OTP sent successfully',
       expiresInSeconds: 300,
       isExistingUser: Boolean(existingUser),
       existingRole: existingUser?.role || null,
       canBootstrapSuperAdmin,
-      ...(env.otpDevEcho ? { devOtp: otp } : {}),
+      ...(env.otpDevEcho && !smsSent ? { devOtp: otp } : {}),
     });
   } catch (err) {
     next(err);
   }
 });
 
-router.post('/verify-otp', async (req, res, next) => {
+router.post('/verify-otp', authOtpLimiter, async (req, res, next) => {
   try {
     const { phone, otp, portalRole, mode, name, cityId, vehicleType, vehicleNumber } =
       verifyOtpSchema.parse(req.body);
 
     const session = await OtpSession.findOne({ phone }).sort({ expiresAt: -1 });
-    if (!session || session.otp !== otp || session.expiresAt <= new Date()) {
+    if (!session || session.expiresAt <= new Date()) {
+      throw new AppError('Invalid or expired OTP', 401);
+    }
+
+    const expectedBuf = Buffer.from(session.otp, 'utf8');
+    const providedBuf = Buffer.from(otp, 'utf8');
+    const otpMatches =
+      expectedBuf.length === providedBuf.length &&
+      crypto.timingSafeEqual(expectedBuf, providedBuf);
+
+    if (!otpMatches) {
+      session.attempts = (session.attempts || 0) + 1;
+      if (session.attempts >= 5) {
+        await OtpSession.deleteMany({ phone });
+        throw new AppError('Too many incorrect OTP attempts. Please request a new OTP.', 429);
+      }
+      await session.save();
       throw new AppError('Invalid or expired OTP', 401);
     }
 
@@ -195,6 +224,7 @@ router.post('/verify-otp', async (req, res, next) => {
       name: user.name,
       role: user.role,
       cityId: user.cityId ? String(user.cityId) : undefined,
+      tokenVersion: user.tokenVersion ?? 0,
     });
 
     res.json({ user: populated, ...tokens });
@@ -203,13 +233,28 @@ router.post('/verify-otp', async (req, res, next) => {
   }
 });
 
-router.post('/refresh', async (req, res, next) => {
+router.post('/refresh', authOtpLimiter, async (req, res, next) => {
   try {
-    const { refreshToken } = z.object({ refreshToken: z.string() }).parse(req.body);
-    const decoded = jwt.verify(refreshToken, env.jwtRefreshSecret) as { id: string };
+    const { refreshToken } = z.object({ refreshToken: z.string().min(10) }).parse(req.body);
+    let decoded: { id: string; tokenVersion?: number; tokenType?: string };
+    try {
+      decoded = jwt.verify(refreshToken, env.jwtRefreshSecret) as {
+        id: string;
+        tokenVersion?: number;
+        tokenType?: string;
+      };
+    } catch {
+      throw new AppError('Invalid or expired refresh token', 401);
+    }
+    if (decoded.tokenType && decoded.tokenType !== 'refresh') {
+      throw new AppError('Invalid token type', 401);
+    }
     const user = await User.findById(decoded.id).populate('cityId', 'name slug');
     if (!user || !user.isActive) {
       throw new AppError('Invalid refresh token', 401);
+    }
+    if ((decoded.tokenVersion ?? 0) !== (user.tokenVersion ?? 0)) {
+      throw new AppError('Refresh token has been revoked', 401);
     }
     const tokens = generateTokens({
       id: String(user._id),
@@ -219,8 +264,18 @@ router.post('/refresh', async (req, res, next) => {
       cityId: user.cityId
         ? String((user.cityId as { _id?: unknown })._id || user.cityId)
         : undefined,
+      tokenVersion: user.tokenVersion ?? 0,
     });
     res.json({ user, ...tokens });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/logout', requireAuth, async (req: AuthRequest, res, next) => {
+  try {
+    await User.findByIdAndUpdate(req.user!.id, { $inc: { tokenVersion: 1 } });
+    res.json({ loggedOut: true });
   } catch (err) {
     next(err);
   }

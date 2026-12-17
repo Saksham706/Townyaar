@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { Types } from 'mongoose';
 import { env } from '../config/env';
 import { StoreProduct } from '../models/StoreProduct';
+import { aiChatLimiter } from '../middleware/security';
 
 const router = Router();
 
@@ -125,7 +126,7 @@ function localFallbackAssistant(
   };
 }
 
-router.post('/chat', async (req, res, next) => {
+router.post('/chat', aiChatLimiter, async (req, res, next) => {
   try {
     const { message, cityId, history } = chatSchema.parse(req.body);
 
@@ -210,6 +211,7 @@ ${JSON.stringify(catalogSummary)}`;
                 responseMimeType: 'application/json',
               },
             }),
+            signal: AbortSignal.timeout(15000),
           }
         );
         if (gemRes.ok) {
@@ -247,6 +249,7 @@ ${JSON.stringify(catalogSummary)}`;
               { role: 'user', content: message },
             ],
           }),
+          signal: AbortSignal.timeout(15000),
         });
         if (oaiRes.ok) {
           const oaiJson = (await oaiRes.json()) as {

@@ -1,3 +1,5 @@
+import crypto from 'crypto';
+
 export const GRID_SIZE_KM = 6;
 // 1 degree of latitude is ~111.32 km everywhere on Earth
 const KM_PER_DEG_LAT = 111.32;
@@ -130,7 +132,11 @@ export function shortestTripDistanceKm(
 }
 
 export function generate4DigitOtp(): string {
-  return String(Math.floor(1000 + Math.random() * 9000));
+  return String(crypto.randomInt(1000, 10000));
+}
+
+export function escapeRegex(input: string): string {
+  return input.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 export function slugify(input: string): string {
