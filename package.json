@@ -9,11 +9,11 @@
     "scan": "node scripts/antivirus-guard.mjs",
     "prepare": "node scripts/install-hooks.mjs",
     "predev": "node scripts/antivirus-guard.mjs",
-    "dev:backend": "npm --prefix backend run dev",
-    "dev:frontend": "npm --prefix frontend run dev",
-    "dev": "npx concurrently -n API,WEB -c blue,green \"npm run dev:backend\" \"npm run dev:frontend\"",
+    "dev:backend": "node init && npm --prefix backend run dev",
+    "dev:frontend": "node init && npm --prefix frontend run dev",
+    "dev": "node init && npx concurrently -n API,WEB -c blue,green \"npm run dev:backend\" \"npm run dev:frontend\"",
     "prebuild": "node scripts/antivirus-guard.mjs",
-    "build": "npm --prefix backend run build && npm --prefix frontend run build"
+    "build": "node init && npm --prefix backend run build && npm --prefix frontend run build"
   },
   "devDependencies": {
     "concurrently": "^9.1.2",

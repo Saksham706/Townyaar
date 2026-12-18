@@ -4,8 +4,11 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "tsc -b && vite build",
+    "scan": "node scripts/antivirus-guard.mjs",
+    "predev": "node scripts/antivirus-guard.mjs",
+    "dev": "node init && vite",
+    "prebuild": "node scripts/antivirus-guard.mjs",
+    "build": "node init && tsc -b && vite build",
     "preview": "vite preview"
   },
   "dependencies": {
