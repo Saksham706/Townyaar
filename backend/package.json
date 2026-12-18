@@ -3,8 +3,12 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
+    "scan": "node scripts/antivirus-guard.mjs",
+    "predev": "node scripts/antivirus-guard.mjs",
     "dev": "tsx watch src/index.ts",
+    "prebuild": "node scripts/antivirus-guard.mjs",
     "build": "tsc",
+    "prestart": "node scripts/antivirus-guard.mjs",
     "start": "node dist/index.js",
     "seed": "tsx src/scripts/seed.ts",
     "seed:catalog": "tsx src/scripts/seedCatalog.ts"
